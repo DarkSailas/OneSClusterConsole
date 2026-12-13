@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OneSClusterConsole.Ras/OneSClusterConsole.Ras.csproj" />
+    <Project Path="src/OneSClusterConsole.Core/OneSClusterConsole.Core.csproj" />
+    <Project Path="src/OneSClusterConsole.Web/OneSClusterConsole.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OneSClusterConsole.Tests/OneSClusterConsole.Tests.csproj" />
+  </Folder>
+</Solution>
