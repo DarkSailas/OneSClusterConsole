@@ -594,8 +594,8 @@ function openModal({ title, body, buttons = [], wide = false, cls = '', onDismis
       const curMouseY = ev.clientY / zoom;
       const newLeft = curMouseX - grabOffsetX;
       const newTop = curMouseY - grabOffsetY;
-      const maxLeft = (window.innerWidth / zoom) - 60;
-      const maxTop = (window.innerHeight / zoom) - 40;
+      const maxLeft = (window.innerWidth / zoom) - dialog.offsetWidth;
+      const maxTop = (window.innerHeight / zoom) - dialog.offsetHeight;
       dialog.style.left = `${Math.max(0, Math.min(maxLeft, Math.round(newLeft)))}px`;
       dialog.style.top = `${Math.max(0, Math.min(maxTop, Math.round(newTop)))}px`;
     };
@@ -624,11 +624,11 @@ function openModal({ title, body, buttons = [], wide = false, cls = '', onDismis
 
     const onMove = ev => {
       if (edge.includes('r')) {
-        const newW = Math.max(340, Math.min(window.innerWidth - 32, Math.round(startW + (ev.clientX - startX) / zoom)));
+        const newW = Math.max(340, Math.min(window.innerWidth / zoom - (parseFloat(dialog.style.left) || 32), Math.round(startW + (ev.clientX - startX) / zoom)));
         dialog.style.width = `${newW}px`;
       }
       if (edge.includes('b')) {
-        const newH = Math.max(200, Math.min(window.innerHeight - 32, Math.round(startH + (ev.clientY - startY) / zoom)));
+        const newH = Math.max(200, Math.min(window.innerHeight / zoom - (parseFloat(dialog.style.top) || 32), Math.round(startH + (ev.clientY - startY) / zoom)));
         dialog.style.height = `${newH}px`;
       }
     };
@@ -1103,7 +1103,7 @@ class DataGrid {
       onclick: e => { e.stopPropagation(); this.showExportMenu(e.currentTarget); },
     }, 'Экспорт ▾');
 
-    this.element = el('div', { class: 'grid-wrap' },
+    this.element = el('div', { class: columns.some(c => c.key === 'mainReason') ? 'grid-wrap problem-grid' : 'grid-wrap' },
       el('div', { class: 'grid-toolbar' }, this.searchInput, filters, this.chips, el('div', { class: 'spacer' }), toolbar, viewButton, columnsButton, exportButton),
       el('div', { class: 'grid-scroll' }, this.table),
       this.footer);
@@ -1277,6 +1277,7 @@ class DataGrid {
     const fixed = !!this.widths && !!this.colgroup;
     this.table.classList.toggle('fixed', fixed);
     if (!this.colgroup) return;
+    this.table.classList.toggle('compact-problems', !fixed && this.element.classList.contains('problem-grid') && this.visibleColumns().length <= 5);
     let total = 0;
     for (const col of this.colgroup.children) {
       const width = fixed ? this.widths[col.dataset.key] || (col.dataset.key.startsWith('__') ? 48 : 140) : null;
@@ -1955,6 +1956,8 @@ function isSessionRecord(r) {
  * В результат попадают ТОЛЬКО сессии, превысившие критические лимиты (блокировки, CPU, RAM, висящие вызовы).
  */
 function analyzeSessionProblems(sessions, lookup) {
+  const profile = monitorProfile(state.tree.find(n => n.server.key === lookup?.serverKey));
+  const limits = monitorLimits(profile,storage.get("monitor-limits",{}));
   if (!Array.isArray(sessions)) return [];
   const problems = [];
 
@@ -1988,25 +1991,25 @@ function analyzeSessionProblems(sessions, lookup) {
       severityScore += 50;
     }
 
-    // 3. Долгий захват СУБД (текущий SQL-запрос)
-    const dbTime = Math.max(s.dbProcTook || 0, s.durationCurrentDbms || 0);
-    if (dbTime >= 15000) {
-      const isCrit = dbTime >= 45000;
+    // 3. Время в СУБД и длительность захвата соединения — разные показатели.
+    const dbTime = s.durationCurrentDbms || 0;
+    if (dbTime >= limits.db[0]) {
+      const isCrit = dbTime >= limits.db[1];
       const sec = (dbTime / 1000).toFixed(1);
       issues.push({
         type: 'long-db',
         level: isCrit ? 'critical' : 'warn',
-        label: `Долгий SQL (${sec} с)`,
-        calc: `Текущий захват СУБД: ${sec} с`,
-        impact: 'Транзакция долго держит соединение в СУБД. Риск эскалации блокировок и роста очереди в SQL',
+        label: `СУБД ${sec} с`,
+        calc: `Время в СУБД за текущий вызов: ${sec} с`,
+        impact: 'Проверьте ожидания и блокировки в СУБД. За один вызов могло выполниться несколько запросов.',
         score: isCrit ? 80 : 40,
       });
       severityScore += isCrit ? 80 : 40;
     }
 
     // 4. Длительный текущий серверный вызов (зависший отчет или цикл)
-    if (s.durationCurrent >= 30000) {
-      const isCrit = s.durationCurrent >= 120000;
+    if (s.durationCurrent >= limits.call[0]) {
+      const isCrit = s.durationCurrent >= limits.call[1];
       issues.push({
         type: 'long-call',
         level: isCrit ? 'critical' : 'warn',
@@ -2020,14 +2023,15 @@ function analyzeSessionProblems(sessions, lookup) {
 
     // 5. Высокая нагрузка ЦП (CPU Hog)
     const cpuVal = Math.max(s.cpuTimeLast5Min || 0, s.cpuTimeCurrent || 0);
-    if (cpuVal >= 30000) {
-      const isCrit = cpuVal >= 90000;
+    const cpuWindow = (s.cpuTimeCurrent || 0) > (s.cpuTimeLast5Min || 0) ? 'за вызов' : 'за 5 мин';
+    if (cpuVal >= limits.cpu[0]) {
+      const isCrit = cpuVal >= limits.cpu[1];
       const sec = (cpuVal / 1000).toFixed(1);
       issues.push({
         type: 'cpu-hog',
         level: isCrit ? 'critical' : 'warn',
-        label: `ЦП ${sec} с / 5мин`,
-        calc: `Затрачено ${sec} с процессорного времени за последние 5 минут`,
+        label: `ЦП ${sec} с ${cpuWindow}`,
+        calc: `Затрачено ${sec} с процессорного времени ${cpuWindow}`,
         impact: 'Интенсивная утилизация вычислительных ядер сервера 1С. Создает лаги и конкуренцию за CPU для остальных пользователей',
         score: isCrit ? 60 : 30,
       });
@@ -2036,8 +2040,8 @@ function analyzeSessionProblems(sessions, lookup) {
 
     // 6. Аномальный объем памяти (Memory leak / huge allocation)
     const memVal = Math.max(s.memoryCurrent || 0, s.memoryLast5Min || 0);
-    if (memVal >= 1073741824) { // > 1 ГБ
-      const isCrit = memVal >= 3221225472; // > 3 ГБ
+    if (memVal >= limits.ram[0]) {
+      const isCrit = memVal >= limits.ram[1];
       issues.push({
         type: 'memory-hog',
         level: isCrit ? 'critical' : 'warn',
@@ -2051,16 +2055,17 @@ function analyzeSessionProblems(sessions, lookup) {
 
     // 7. Аномальный объем чтения данных (Disk / DB Read Explosion)
     const readVal = Math.max(s.readLast5Min || 0, s.readCurrent || 0);
-    if (readVal >= 1073741824) { // > 1 ГБ
+    if (readVal >= limits.read[0]) {
+      const isCrit = readVal >= limits.read[1];
       issues.push({
         type: 'io-read',
-        level: 'warn',
+        level: isCrit ? 'critical' : 'warn',
         label: `Чтение ${fmtBytes(readVal)}`,
-        calc: `Объем считывания за 5 минут: ${fmtBytes(readVal)}`,
+        calc: `Чтение (максимум за вызов или 5 мин): ${fmtBytes(readVal)}`,
         impact: 'Интенсивное считывание данных с диска/СУБД, вымывание буферного пула кэша',
-        score: 30,
+        score: isCrit ? 60 : 30,
       });
-      severityScore += 30;
+      severityScore += isCrit ? 60 : 30;
     }
 
     // 8. Спящий сеанс с ресурсами (Hibernate Holding)
@@ -2094,6 +2099,7 @@ function analyzeSessionProblems(sessions, lookup) {
 }
 
 function problemColumns(lookup) {
+  const compact = new Set(['severity', 'mainReason', 'userName', 'infobase']);
   return [
     {
       key: 'severity',
@@ -2132,7 +2138,7 @@ function problemColumns(lookup) {
     },
     {
       key: 'userName',
-      title: 'Пользователь / Задание',
+      title: 'Пользователь',
       render: (r, text) => {
         const isJob = r.appId === 'BackgroundJob';
         return el('div', {},
@@ -2167,19 +2173,7 @@ function problemColumns(lookup) {
       hint: 'Рабочий сервер 1С (хост кластера), где выполняется rphost данного сеанса',
       get: r => {
         if (r.appServerHost) return r.appServerHost;
-        const processes = (r.lookup || lookup).processes;
-        const p = processes.get(r.processId);
-        if (p?.host) return p.host;
-        if (processes.size > 0) {
-          const first = processes.values().next().value;
-          if (first?.host) return first.host;
-        }
-        const serverKey = r.serverKey || state.selected?.serverKey;
-        if (serverKey) {
-          const h = serverKey.split(':')[0];
-          if (h) return h;
-        }
-        return '';
+        return (r.lookup || lookup).processes.get(r.processId)?.host || '';
       },
       render: (r, text) => text ? el('span', { class: 'mono' }, text) : '—',
       hidden: true
@@ -2192,7 +2186,7 @@ function problemColumns(lookup) {
       get: r => r.durationCurrent || 0,
       render: r => {
         if (!r.durationCurrent) return el('span', { class: 'text-muted' }, '—');
-        const isCrit = r.durationCurrent >= 60000;
+        const isCrit = r.issues.some(i=>i.type==='long-call' && i.level==='critical');
         return el('span', {
           class: `mono ${isCrit ? 'text-danger' : 'text-warn'}`,
           style: 'font-weight: 600;',
@@ -2204,9 +2198,9 @@ function problemColumns(lookup) {
       key: 'dbProcTook',
       title: 'Захват СУБД',
       num: true,
-      get: r => Math.max(r.dbProcTook || 0, r.durationCurrentDbms || 0),
+      get: r => r.dbProcTook || 0,
       render: r => {
-        const val = Math.max(r.dbProcTook || 0, r.durationCurrentDbms || 0);
+        const val = r.dbProcTook || 0;
         if (!val) return el('span', { class: 'text-muted' }, '—');
         const isCrit = val >= 20000;
         return el('span', {
@@ -2226,7 +2220,7 @@ function problemColumns(lookup) {
           return el('span', { class: 'mono', title: text, style: 'cursor: pointer;' }, short);
         }
         if (r.durationCurrent >= 5000) {
-          return el('span', { class: 'text-muted', title: 'Вызов длится на сервере 1С (BSL / внешнее ожидание), активного запроса к СУБД нет' }, 'Код 1С (BSL)');
+          return el('span', { class: 'text-muted', title: 'RAS не передал данные запроса' }, 'Нет данных');
         }
         return el('span', { class: 'text-muted' }, '—');
       }
@@ -2238,7 +2232,7 @@ function problemColumns(lookup) {
       get: r => r.cpuTimeLast5Min || 0,
       render: r => {
         if (!r.cpuTimeLast5Min) return el('span', { class: 'text-muted' }, '—');
-        const isCrit = r.cpuTimeLast5Min >= 60000;
+        const isCrit = r.issues.some(i=>i.type==='cpu-hog' && i.level==='critical');
         return el('span', {
           class: `mono ${isCrit ? 'text-danger' : 'text-warn'}`,
           style: 'font-weight: 600;',
@@ -2254,7 +2248,7 @@ function problemColumns(lookup) {
       render: r => {
         const val = Math.max(r.memoryCurrent || 0, r.memoryLast5Min || 0);
         if (!val) return el('span', { class: 'text-muted' }, '—');
-        const isCrit = val >= 2147483648;
+        const isCrit = r.issues.some(i=>i.type==='memory-hog' && i.level==='critical');
         return el('span', {
           class: `mono ${isCrit ? 'text-danger' : 'text-warn'}`,
           style: 'font-weight: 600;',
@@ -2267,12 +2261,7 @@ function problemColumns(lookup) {
       title: 'PID rphost',
       num: true,
       get: r => {
-        const processes = (r.lookup || lookup).processes;
-        let p = processes.get(r.processId);
-        if (!p && processes.size > 0) {
-          p = processes.values().next().value;
-        }
-        return p?.pid || '';
+        return (r.lookup || lookup).processes.get(r.processId)?.pid || '';
       },
       render: (r, text) => text ? el('span', { class: 'mono' }, text) : '—'
     },
@@ -2291,7 +2280,7 @@ function problemColumns(lookup) {
       render: (r, text) => text ? el('span', { class: 'mono', style: 'font-size: 11px;' }, text) : '—',
       hidden: true
     }
-  ];
+  ].map(column => ({ ...column, hidden: !compact.has(column.key) }));
 }
 
 /**
@@ -2301,21 +2290,20 @@ function problemColumns(lookup) {
  */
 function showSessionDiagnosticsModal(row, grid) {
   const isJob = row.appId === 'BackgroundJob';
-  const serverKey = state.selected?.serverKey;
-  const clusterId = state.selected?.clusterId;
-  const lookup = state.activeLookup;
+  const serverKey = row.serverKey || state.selected?.serverKey;
+  const clusterId = row.clusterId || state.selected?.clusterId;
+  const lookup = row.lookup || state.activeLookup;
   const ibName = (lookup?.infobaseName && lookup.infobaseName(row.infobaseId)) || row.infobaseName || row.infobase || '';
   const appProc = lookup?.processes?.get?.(row.processId);
-  const appServer = row.appServerHost || appProc?.host || (serverKey ? serverKey.split(':')[0] : '');
-  const rphostPid = (lookup?.processes?.get && lookup.processes.get(row.processId)?.pid) ||
-    (lookup?.processes?.size > 0 ? lookup.processes.values().next().value?.pid : '') || '';
+  const appServer = row.appServerHost || appProc?.host || '';
+  const rphostPid = appProc?.pid || '';
 
   // 1. Hero Block
   const heroIcon = el('div', { class: 'diag-hero-icon' }, icon(isJob ? 'service' : 'users'));
   const heroTitle = el('div', { class: 'diag-hero-title' },
     `Сеанс № ${row.number || '—'} · ${row.userName || (isJob ? 'Фоновое задание' : 'DefUser')}`,
     row.severity === 'critical' ? el('span', { class: 'problem-pill pill-crit' }, 'Критический') :
-      (row.severity === 'warning' ? el('span', { class: 'problem-pill pill-warn' }, 'Внимание') : null)
+      (row.severity === 'warn' ? el('span', { class: 'problem-pill pill-warn' }, 'Внимание') : null)
   );
   const heroMeta = el('div', { class: 'diag-hero-meta' },
     `Инфобаза: ${ibName || row.infobaseId || '—'} · Начало: ${fmtDate(row.startedAt)} · Активность: ${fmtDate(row.lastActiveAt)}`
@@ -2336,7 +2324,7 @@ function showSessionDiagnosticsModal(row, grid) {
   const stateSection = el('div', { class: 'diag-section' });
   const hasDbProc = Boolean(row.dbProcInfo && row.dbProcInfo.trim());
   const curDur = row.durationCurrent || 0;
-  const dbDur = Math.max(row.dbProcTook || 0, row.durationCurrentDbms || 0);
+  const dbDur = row.durationCurrentDbms || 0;
 
   stateSection.append(
     el('div', { class: 'diag-section-head' },
@@ -2356,33 +2344,47 @@ function showSessionDiagnosticsModal(row, grid) {
       'WHERE r.session_id = ' + procInfo + ';',
     ].join('\n') : procInfo;
     const label = isProcessId
-      ? 'SPID ' + procInfo + ' · запрос для просмотра выполняемого SQL в SQL Server'
+      ? 'Процесс СУБД ' + procInfo + ' · проверка SQL Server'
       : isSql ? 'SQL текущего вызова' : 'Данные текущего вызова СУБД';
     const copyButton = el('button', { type: 'button', class: 'btn' },
       icon('copy'), isSql ? 'Скопировать SQL' : 'Скопировать данные');
     copyButton.addEventListener('click', () => copyText(query));
-    stateSection.append(el('div', { class: 'diag-query-toolbar' }, el('span', {}, dbDur > 0 ? label + ' · ' + fmtDurationMs(dbDur) : label), copyButton),
-      el('pre', { class: 'diag-code-box' }, query));
-  } else if (curDur >= 5000) {
-    stateSection.append(
-      el('div', { class: 'diag-callout diag-callout-warn' },
-        icon('radar'),
-        el('div', {},
-          el('div', { style: 'font-weight: 600; margin-bottom: 2px;' }, 'Активного запроса к СУБД нет (время СУБД: 0 с)'),
-          el('div', {}, `Серверный вызов длится уже ${fmtDurationMs(curDur)}. Поток рабочего процесса rphost (PID ${rphostPid || '—'}) исполняет программный код 1С (тяжёлый цикл BSL, вычисление итогов), ожидает внешнего ресурса (веб-сервис HTTP/REST/SOAP, COM-объект, диск) или ожидает системной синхронизации/блокировок.`)
-        )
-      )
-    );
+    const toolbar = el('div', { class: 'diag-query-toolbar' },
+      el('span', {}, dbDur > 0 ? label + ' · СУБД за вызов: ' + fmtDurationMs(dbDur) : label), copyButton);
+    const code = el('pre', { class: 'diag-code-box' }, query);
+    stateSection.append(toolbar, isProcessId
+      ? el('details', {}, el('summary', {}, 'Показать запрос для ручной проверки'), code) : code);
+    if (isProcessId && state.me.isSuperAdmin && serverKey && clusterId && row.id && row.infobaseId) {
+      const result = el('div', { class: 'sql-snapshot', role: 'status' });
+      const read = el('button', { type: 'button', class: 'btn' }, 'Получить текущий SQL');
+      toolbar.append(read);
+      stateSection.append(result);
+      read.addEventListener('click', async () => {
+        read.disabled = true;
+        result.textContent = 'Запрашиваем активность SQL Server…';
+        try {
+          const url = clusterUrl(serverKey, clusterId) + '/sessions/' + row.id + '/sql?infobaseId=' + row.infobaseId + '&spid=' + procInfo;
+          const data = await api('GET', url, undefined, { serverKey, clusterId, infobaseId: row.infobaseId });
+          result.textContent = data.message;
+          if (!data.status) return;
+          result.append(' · ' + new Date().toLocaleTimeString('ru-RU'),
+            el('div', { class: 'diag-grid' },
+              mkParam('Состояние', data.status + ' · ' + data.command),
+              mkParam('Ожидание', data.waitType || 'Нет'),
+              mkParam('Блокирующий SPID', data.blockingSessionId || 'Не указан'),
+              mkParam('ЦП / прошло, мс', fmtNum(data.cpuMs) + ' / ' + fmtNum(data.elapsedMs)),
+              mkParam('Логические чтения / записи', fmtNum(data.logicalReads) + ' / ' + fmtNum(data.writes))),
+            el('pre', { class: 'diag-code-box' }, data.statement || 'Текст оператора недоступен.'));
+        } catch (error) {
+          result.textContent = error.message;
+        } finally {
+          read.disabled = false;
+        }
+      });
+    }
   } else {
-    stateSection.append(
-      el('div', { class: 'diag-callout diag-callout-info' },
-        icon('service'),
-        el('div', {},
-          el('div', { style: 'font-weight: 600; margin-bottom: 2px;' }, 'Сеанс в состоянии ожидания'),
-          el('div', {}, 'В данный момент длительных серверных вызовов и активных запросов к СУБД не зафиксировано.')
-        )
-      )
-    );
+    stateSection.append(el('div', { class: 'diag-callout' }, icon('radar'),
+      el('div', {}, 'RAS не передал текст запроса или идентификатор процесса СУБД.')));
   }
 
   // Сервис 1С
@@ -2390,6 +2392,9 @@ function showSessionDiagnosticsModal(row, grid) {
   const serviceDur = row.durationCurrentService || 0;
   stateSection.append(
     el('div', { class: 'diag-grid', style: 'margin-top: 4px;' },
+      el('div', { class: 'diag-param' },
+        el('span', { class: 'diag-param-label' }, 'СУБД за вызов / захват соединения'),
+        el('span', { class: 'diag-param-value' }, fmtDurationMs(dbDur) + ' / ' + fmtDurationMs(row.dbProcTook || 0))),
       el('div', { class: 'diag-param' },
         el('span', { class: 'diag-param-label' }, 'Текущий сервис 1С'),
         el('span', { class: 'diag-param-value' }, `${serviceName}${serviceDur > 0 ? ` (${(serviceDur / 1000).toFixed(1)} с)` : ''}`)
@@ -2516,8 +2521,8 @@ function showSessionDiagnosticsModal(row, grid) {
   const container = el('div', { class: 'diag-container' },
     hero,
     stateSection,
-    jrSection,
     issuesSection,
+    jrSection,
     resSection
   );
 
@@ -2742,6 +2747,7 @@ function createLookup(serverKey, clusterId, silent = false, signal) {
   const base = clusterUrl(serverKey, clusterId);
   const ctx = silent ? null : { serverKey, clusterId };
   const lookup = {
+    serverKey,
     infobases: new Map(),
     processes: new Map(),
     sessions: new Map(),
@@ -2757,7 +2763,7 @@ function createLookup(serverKey, clusterId, silent = false, signal) {
       return m ? `${m.host}:${m.port}` : id;
     },
     async loadInfobases() {
-      const list = await api('GET', `${base}/infobases`, undefined, ctx, signal);
+      const list = await api('GET', base + '/infobases' + (silent ? '?summariesOnly=true' : ''), undefined, ctx, signal);
       if (!silent) state.infobases.set(cacheKey(serverKey, clusterId), list);
       lookup.infobases = new Map(list.map(i => [i.id, i]));
       return list;
@@ -4990,7 +4996,7 @@ function select(selection) {
   }
 }
 
-const VIEW_TITLES = { problems: 'Потенциальные проблемы', clusters: 'Кластеры', infobases: 'Информационные базы', keys: 'Лицензии', repositories: 'Хранилища 1С', registry: 'Серверы RAS' };
+const VIEW_TITLES = { problems: 'Мониторинг', clusters: 'Кластеры', infobases: 'Информационные базы', keys: 'Лицензии', repositories: 'Хранилища 1С', registry: 'Серверы RAS' };
 
 /** Путь к открытому объекту; первый элемент возвращает к таблице обзора. На обзоре строка скрыта. */
 function setBreadcrumbs(...parts) {
@@ -7907,6 +7913,7 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
     'aria-label': 'Таблица доступа', tabindex: 0, hidden: true }, table);
   const status = el('p', { class: 'developer-access-status', role: 'status' });
   const retry = el('button', { type: 'button', class: 'btn', hidden: true, onclick: load }, 'Повторить загрузку');
+  const editor = el('section', { id: 'developerClusterEditor', hidden: true });
   const baseline = new Map();
   const draft = new Map();
   const baseGrants = new Map();
@@ -7942,7 +7949,8 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
 
   function closeEditor() {
     if (!activeEditor) return;
-    activeEditor.row.remove();
+    editor.replaceChildren();
+    editor.hidden = true;
     activeEditor.button.setAttribute('aria-expanded', 'false');
     activeEditor.button.removeAttribute('aria-controls');
     activeEditor.button.textContent = 'Изменить';
@@ -7996,10 +8004,11 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
           if (environmentFilter.value && cluster.env !== environmentFilter.value) continue;
           if (!matches(query, cluster.name, cluster.alias, cluster.address, cluster.serverKey, cluster.env)) continue;
           const checked = changes?.get(key)?.enabled ?? original.has(key);
-          if (checked || (assignedOnly.checked && changes?.has(key))) visible.push([key, cluster, checked]);
+          if (checked) visible.push([key, cluster, checked]);
           else if (!assignedOnly.checked) others.push([key, cluster, checked]);
         }
-        result.textContent = visible.length || others.length ? '' : 'Кластеры не найдены.';
+        result.textContent = visible.length || others.length ? 'Показано кластеров: ' + (visible.length + others.length) : 'Кластеры не найдены.';
+        choices.scrollTop = 0;
         choices.replaceChildren(...visible.concat(others).map(([key, cluster, checked]) => {
           const prior = original.get(key);
           const checkbox = el('input', { type: 'checkbox', checked });
@@ -8016,6 +8025,12 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
             if (userChanges.size) draft.set(sid, userChanges);
             else draft.delete(sid);
             label.classList.toggle('access-edited', userChanges.has(key));
+            if (!enabled && assignedOnly.checked) {
+              const next = label.nextElementSibling || label.previousElementSibling;
+              label.remove();
+              result.textContent = choices.childElementCount ? 'Показано кластеров: ' + choices.childElementCount : 'Кластеры не найдены.';
+              (next?.querySelector('input') || assignedOnly).focus();
+            }
             viewer.hidden = !enabled || prior?.role !== 'Viewer';
             updateSummary();
             onChange();
@@ -8026,14 +8041,16 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
       clusterSearch.addEventListener('input', renderChoices);
       environmentFilter.addEventListener('change', renderChoices);
       assignedOnly.addEventListener('change', renderChoices);
-      const editorRow = el('tr', { class: 'developer-access-editor' }, el('td', { colspan: 3 },
-        el('div', { id: 'developerClusterEditor', role: 'group', 'aria-label': `Кластеры пользователя ${user.displayName}` },
-          el('div', { class: 'developer-access-filters' },
-            el('label', {}, 'Кластер', clusterSearch), el('label', {}, 'Среда', environmentFilter),
-            el('label', { class: 'developer-access-assigned' }, assignedOnly, 'Только назначенные')),
-          result, choices)));
-      row.after(editorRow);
-      activeEditor = { row: editorRow, button, refresh: renderChoices };
+      editor.hidden = false;
+      editor.replaceChildren(
+        el('div', { class: 'access-editor-heading' },
+          el('strong', {}, user.displayName, el('span', { class: 'developer-access-meta' }, user.account)),
+          el('button', { type: 'button', class: 'btn', onclick: () => { closeEditor(); button.focus(); } }, 'К списку')),
+        el('div', { class: 'developer-access-filters' },
+          el('label', {}, 'Кластер', clusterSearch), el('label', {}, 'Среда', environmentFilter),
+          el('label', { class: 'developer-access-assigned' }, assignedOnly, 'Только назначенные')),
+        result, choices);
+      activeEditor = { button, refresh: renderChoices };
       button.textContent = 'Свернуть';
       button.setAttribute('aria-expanded', 'true');
       button.setAttribute('aria-controls', 'developerClusterEditor');
@@ -8046,13 +8063,19 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
   }
 
   let visibleUsers = [];
+  const userRows = new Map();
   function render() {
     closeEditor();
     const query = queryOf(userSearch);
-    visibleUsers = users.filter(user => matches(query, user.displayName, user.account)).map(renderUser);
+    visibleUsers = users.filter(user => matches(query, user.displayName, user.account)).map(user => {
+      if (!userRows.has(user)) userRows.set(user, renderUser(user));
+      return userRows.get(user);
+    });
     viewport.hidden = !visibleUsers.length;
     status.textContent = visibleUsers.length ? '' : users.length ? 'Пользователи не найдены.' : 'В группе нет пользователей.';
-    rows.replaceChildren(...visibleUsers.map(user => user.row));
+    if (rows.childElementCount !== visibleUsers.length || visibleUsers.some((user, i) => rows.children[i] !== user.row)) {
+      rows.replaceChildren(...visibleUsers.map(user => user.row));
+    }
     viewport.scrollTop = 0;
   }
 
@@ -8075,8 +8098,10 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
 
   userSearch.addEventListener('input', render);
   return {
-    element: el('div', { class: 'developer-access-panel' },
-      el('div', { class: 'developer-access-filters' }, el('label', {}, 'Пользователь', userSearch)), status, retry, viewport),
+    element: el('div', { class: 'access-workspace' },
+      el('div', { class: 'developer-access-panel' },
+        el('div', { class: 'developer-access-filters' }, el('label', {}, 'Пользователь', userSearch)), status, retry, viewport),
+      editor),
     load,
     pending: () => [...draft.values()].flatMap(changes => [...changes.values()]),
     commit: changes => {
@@ -8087,7 +8112,7 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
         else baseline.get(sid).delete(key);
         draft.delete(sid);
       }
-      visibleUsers.forEach(user => user.update());
+      userRows.forEach(user => user.update());
       activeEditor?.refresh();
     }
   };
@@ -8112,10 +8137,10 @@ function showGlobalProblems() {
     emptyTitle: 'Нет записей',
     columns: [
       { key: 'clusterName', title: 'Кластер', render: (r, name) => el('button', {
-        type: 'button', class: 'table-nav-link',
+        type: 'button', class: 'table-nav-link', title: r.clusterAddress,
         onclick: () => select({ type: 'cluster', serverKey: r.serverKey, clusterId: r.clusterId, section: 'problems' })
       }, name) },
-      { key: 'clusterAddress', title: 'Адрес кластера', render: (_, value) => el('span', { class: 'mono' }, value) },
+      { key: 'clusterAddress', title: 'Адрес кластера', hidden: true, render: (_, value) => el('span', { class: 'mono' }, value) },
       ...problemColumns(null),
     ],
   });
@@ -8123,16 +8148,18 @@ function showGlobalProblems() {
   const emptyDetail = el('span');
   const empty = el('div', { class: 'problems-empty' },
     icon('warning'), emptyTitle, emptyDetail);
+  const monitor = createMonitor(grid,empty);
   const panel = el('section', { class: 'card operations-page problems-page' },
     el('header', { class: 'operations-heading' },
-      el('div', { class: 'problems-heading-text' }, el('h1', {}, 'Потенциальные проблемы'), status),
-      retry),
-    progress, empty, grid.element);
+      el('div', { class: 'problems-heading-text' }, el('h1', {}, 'Мониторинг'), status),
+      retry, monitor.settings),
+    progress, monitor.controls, empty, grid.element, monitor.view);
   setContent(panel);
   grid.element.hidden = true;
   emptyTitle.textContent = state.treeLoadFailed ? 'Не удалось получить список кластеров' : 'Получаем список кластеров…';
   retry.hidden = !state.treeLoadFailed;
 
+  const baseNames = new Map();
   const rowsByCluster = new Map();
   let rows = [];
   let rowsDirty = false;
@@ -8152,10 +8179,12 @@ function showGlobalProblems() {
       if (!panel.isConnected) controller.abort();
     });
     observer.observe(panel.parentNode, { childList: true });
+    const samples = new Map();
     const enrichment = [];
     let checked = 0;
     let partial = 0;
     let updateFrame = 0;
+    const incomplete = [];
 
     function renderState(scanning) {
       progress.hidden = !scanning;
@@ -8165,12 +8194,11 @@ function showGlobalProblems() {
       status.textContent = [
         'Проверено кластеров: ' + checked + ' из ' + clusters.length,
         'Проблем: ' + rows.length,
-        partial ? 'Неполные данные: ' + partial : '',
+        partial ? 'Неполные данные: ' + partial + ' (' + incomplete.slice(0, 3).join(', ') + (partial > 3 ? '…' : '') + ')' : '',
         offline ? 'Серверов RAS вне связи: ' + offline : '',
       ].filter(Boolean).join(' · ');
-      empty.hidden = rows.length > 0;
-      grid.element.hidden = !empty.hidden;
-      if (empty.hidden) return;
+      monitor.visibility(rows.length > 0);
+      if (rows.length) return;
       emptyTitle.textContent = scanning ? 'Проверяем сеансы'
         : partial || offline ? 'Опрос завершён с неполными данными'
         : clusters.length ? 'Проблем не найдено' : 'Нет доступных кластеров';
@@ -8187,12 +8215,12 @@ function showGlobalProblems() {
 
     function publishProgress() {
       if (updateFrame || controller.signal.aborted) return;
-      updateFrame = requestAnimationFrame(() => {
+      updateFrame = setTimeout(() => {
         updateFrame = 0;
         if (!panel.isConnected) return;
         renderRows();
         renderState(checked + partial < clusters.length);
-      });
+      }, 150);
     }
 
     renderRows();
@@ -8202,6 +8230,7 @@ function showGlobalProblems() {
         if (controller.signal.aborted) return;
         const serverKey = node.server.key;
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
+        const started = performance.now();
         const lookup = createLookup(serverKey, cluster.id, true, signal);
         let sessions = [];
         let complete = true;
@@ -8209,7 +8238,7 @@ function showGlobalProblems() {
           if (cluster.infobasesOnly) {
             for (const ib of await lookup.loadInfobases()) {
               if (signal.aborted) { complete = false; break; }
-              try { sessions = sessions.concat(await lookup.loadSessions(ib.id)); }
+              try { for (const session of await lookup.loadSessions(ib.id)) sessions.push(session); }
               catch { complete = false; }
             }
           } else {
@@ -8218,8 +8247,16 @@ function showGlobalProblems() {
         } catch { complete = false; }
         if (controller.signal.aborted) return;
         if (complete) checked++;
-        else partial++;
+        else {
+          partial++;
+          incomplete.push(cluster.alias || cluster.name || clusterAddress(cluster));
+        }
+        const ms = Math.round(performance.now()-started);
+        const cached = baseNames.get(key);
+        if (!cluster.infobasesOnly && cached?.expires > Date.now()) lookup.infobases = cached.items;
         const problems = analyzeSessionProblems(sessions, lookup);
+        samples.set(key, {key,serverKey,clusterId:cluster.id,name:cluster.alias || cluster.name || clusterAddress(cluster),
+          env:envOf(node),ms,complete,sessions,lookup,issues:new Map(problems.map(p=>[p.id,p]))});
         if (problems.length) {
           const address = clusterAddress(cluster);
           rowsByCluster.set(key, problems.map(problem => ({
@@ -8227,34 +8264,47 @@ function showGlobalProblems() {
             clusterName: cluster.alias || cluster.name || address, clusterAddress: address,
           })));
           rowsDirty = true;
-          if (!cluster.infobasesOnly) enrichment.push({ serverKey, clusterId: cluster.id, problems, lookup });
+
         } else if (rowsByCluster.delete(key)) {
           rowsDirty = true;
         }
+        if (!cluster.infobasesOnly && sessions.length) enrichment.push({ key, serverKey, clusterId: cluster.id, problems, lookup, sessions });
         publishProgress();
       });
       if (!panel.isConnected) return;
       renderRows();
       renderState(false);
 
-      await runLimited(enrichment, 6, async ({ serverKey, clusterId, problems, lookup }) => {
+      monitor.update(new Map(clusters.map(({key})=>[key,samples.get(key)])));
+      let namesChanged = false;
+      await runLimited(enrichment, 6, async ({ key, serverKey, clusterId, problems, lookup, sessions }) => {
         if (controller.signal.aborted) return;
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
         const metadata = createLookup(serverKey, clusterId, true, signal);
         metadata.infobases = lookup.infobases;
         metadata.processes = lookup.processes;
         const requests = [];
-        if (problems.some(row => row.infobaseId && !lookup.infobaseName(row.infobaseId))) requests.push(metadata.loadInfobases());
+        if (sessions.some(row => row.infobaseId && !lookup.infobaseName(row.infobaseId))) requests.push(metadata.loadInfobases());
         if (problems.some(row => !row.appServerHost && row.processId)) requests.push(metadata.loadProcesses());
         if (!requests.length) return;
         await Promise.allSettled(requests);
         if (!panel.isConnected || (lookup.infobases === metadata.infobases && lookup.processes === metadata.processes)) return;
+        if (metadata.infobases !== lookup.infobases) {
+          baseNames.set(key, {items:metadata.infobases, expires:Date.now()+120000});
+          namesChanged = true;
+        }
         lookup.infobases = metadata.infobases;
         lookup.processes = metadata.processes;
+        if (!problems.length) return;
         rowsDirty = true;
         publishProgress();
       });
+      if (panel.isConnected) {
+        renderRows();
+        if (namesChanged) monitor.refreshNames();
+      }
     } finally {
+      clearTimeout(updateFrame);
       observer.disconnect();
     }
   };

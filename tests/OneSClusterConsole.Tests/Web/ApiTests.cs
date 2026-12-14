@@ -263,10 +263,14 @@ public class ApiTests
         var bases = await client.GetFromJsonAsync<JsonElement>($"{cluster}/infobases");
         bases.GetArrayLength().Should().Be(1);
         bases[0].GetProperty("id").GetGuid().Should().Be(InfobaseId);
+        var summaries = await client.GetFromJsonAsync<JsonElement>($"{cluster}/infobases?summariesOnly=true");
+        summaries.GetArrayLength().Should().Be(1);
+        summaries[0].GetProperty("id").GetGuid().Should().Be(InfobaseId);
 
         (await client.GetAsync($"{cluster}/infobases/{InfobaseId:D}")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await client.GetAsync($"{cluster}/sessions?infobaseId={InfobaseId:D}")).StatusCode.Should().Be(HttpStatusCode.OK);
         foreach (var path in new[] { "", "/sessions", "/connections", "/locks", "/processes", "/check-dbms",
+            $"/sessions/{Guid.NewGuid():D}/sql?infobaseId={InfobaseId:D}&spid=62",
             $"/infobases/{OtherInfobaseId:D}", $"/infobases/{OtherInfobaseId:D}/v8i",
             $"/sessions?infobaseId={OtherInfobaseId:D}" })
         {

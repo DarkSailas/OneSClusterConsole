@@ -1034,10 +1034,10 @@ table.grid td.info, table.grid th.info { width: 64px; text-align: center; cursor
   left: 16px !important;
   right: 16px !important;
   bottom: 16px !important;
-  width: calc(100vw - 32px) !important;
-  height: calc(100vh - 32px) !important;
-  max-width: calc(100vw - 32px) !important;
-  max-height: calc(100vh - 32px) !important;
+  width: calc(100vw / var(--ui-zoom, 1) - 32px) !important;
+  height: calc(100vh / var(--ui-zoom, 1) - 32px) !important;
+  max-width: calc(100vw / var(--ui-zoom, 1) - 32px) !important;
+  max-height: calc(100vh / var(--ui-zoom, 1) - 32px) !important;
   margin: 0 !important;
   resize: none !important;
 }
@@ -1056,8 +1056,10 @@ table.grid td.info, table.grid th.info { width: 64px; text-align: center; cursor
 .modal-header:active {
   cursor: grabbing;
 }
-.modal-title-text { flex: 1; min-width: 0; }
-.modal-header-actions { display: flex; align-items: center; gap: 4px; }
+.modal-title-text { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 3em; overflow: auto; }
+.sql-snapshot:empty { display: none; }
+.sql-snapshot .diag-grid { margin-block: 8px; }
+.modal-header-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .modal-tool-btn {
   background: none;
   border: none;
@@ -1232,7 +1234,22 @@ body #content[data-cluster-role="Operator"] .admin-only { display: none !importa
 
 /* ---------- Масштаб ---------- */
 .modal, .palette, .context-menu, .popover, .toast-root { zoom: var(--ui-zoom, 1); }
-.modal-backdrop .modal { max-height: calc(92vh / var(--ui-zoom, 1)); }
+.modal-backdrop .modal {
+  max-height: calc(92dvh / var(--ui-zoom, 1));
+  max-width: calc(96vw / var(--ui-zoom, 1));
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.modal-body, .grid-scroll { min-height: 0; }
+.modal-footer { flex-wrap: wrap; max-height: 35%; overflow: auto; }
+.modal-header, .diag-hero-left, .diag-hero-left > div, .diag-param, .grid-wrap { min-width: 0; }
+.diag-hero, .diag-section-head, .diag-query-toolbar, .diag-hero-title { flex-wrap: wrap; }
+.diag-hero, .diag-section, .diag-hero .badge { overflow-wrap: anywhere; white-space: normal; }
+@container (max-width: 580px) {
+  .modal-body .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .modal-body { padding: 10px; }
+}
 
 /* В карточке объекта полоса метрик не нужна — место отдаётся таблице */
 
@@ -2835,8 +2852,8 @@ table.grid td.grid-empty-cell,
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: calc(85vh - 130px);
-  overflow-y: auto;
+  flex: none;
+  min-width: 0;
   padding-right: 4px;
 }
 .diag-hero {
@@ -2970,7 +2987,7 @@ table.grid td.grid-empty-cell,
 
 .diag-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 8px 12px;
 }
 .diag-param {
@@ -3102,9 +3119,10 @@ table.grid td.grid-empty-cell,
 .console-dialog [hidden] { display: none; }
 .console-dialog.access-dialog {
   inset: 0;
-  width: 100%;
+  zoom: var(--ui-zoom, 1);
+  width: calc(100vw / var(--ui-zoom, 1));
   max-width: none;
-  height: 100dvh;
+  height: calc(100dvh / var(--ui-zoom, 1));
   max-height: none;
   margin: 0;
   border: 0;
@@ -3207,16 +3225,45 @@ table.grid td.grid-empty-cell,
   font-size: var(--text-caption);
 }
 .developer-access-grants .developer-access-more { color: var(--text-secondary); }
-.developer-access-editor > td { padding-block: 10px; background: var(--surface-2); }
+.access-workspace {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+#developerClusterEditor:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1.35;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  padding: 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--surface-2);
+}
+.access-editor-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 10px; }
+.access-editor-heading button { flex: none; }
+@container (max-width: 1060px) {
+  .developer-access-panel:has(+ #developerClusterEditor:not([hidden])) { display: none; }
+}
 .developer-access-results { margin: 8px 0 0; }
 .developer-access-choices {
+  grid-auto-rows: max-content;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr));
   gap: 6px;
-  max-height: min(44dvh, 360px);
+  flex: 1;
+  min-height: 120px;
+  align-content: start;
   overflow: auto;
   margin-top: 8px;
   padding: 2px;
+}
+@media (max-height: 680px) {
+  .developer-access-choices { flex: none; overflow: visible; min-height: 0; }
 }
 .developer-access-choices:empty { display: none; }
 .developer-access-choice {
@@ -3224,7 +3271,7 @@ table.grid td.grid-empty-cell,
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: 8px;
-  min-height: 42px;
+  min-height: min-content;
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -3235,7 +3282,7 @@ table.grid td.grid-empty-cell,
 .developer-access-choice:has(input:checked) { background: var(--accent-soft); }
 .developer-access-choice:hover, .developer-access-choice.access-edited { border-color: var(--accent-line); }
 .developer-access-choice:has(input:focus-visible) { outline: 2px solid var(--accent); }
-@media (max-width: 620px) {
+@container (max-width: 620px) {
   .developer-access-user-column { width: 36%; }
   .developer-access-action-column { width: 87px; }
   .developer-access-panel > .developer-access-filters,
@@ -3263,7 +3310,18 @@ table.grid td.grid-empty-cell,
 }
 .operations-status:empty { display: none; }
 
-.problems-page { position: relative; }
+.problems-page { position: relative; flex: 1; min-height: 320px; min-width: 0; }
+.problem-grid table.compact-problems { table-layout: fixed; width: 100%; min-width: 575px; }
+.compact-problems col[data-key="__num"] { width: 42px; }
+.compact-problems col[data-key="__info"] { width: 68px; }
+.problem-grid table.compact-problems .info { padding-inline: 3px; }
+.compact-problems .info-btn { white-space: nowrap; padding-inline: 5px; }
+.compact-problems col[data-key="severity"] { width: 114px; }
+.problem-grid table.compact-problems :is(th, td, .table-nav-link, .problem-pill) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
 .problems-page [hidden] { display: none; }
 .problems-heading-text { display: grid; min-width: 0; gap: 5px; }
 .problems-progress {
@@ -3323,4 +3381,56 @@ table.grid td.grid-empty-cell,
 .scheduler-page > .grid-wrap {
   flex: 1;
   min-height: 0;
+}
+
+/* Мониторинг */
+.problems-page { container-type:inline-size; min-height:0; }
+.problems-page .operations-heading, .mon-tools { flex-shrink:0; }
+@media (max-width:900px) {
+  .workspace:has(.problems-page) { grid-template-rows:minmax(0,1fr); }
+  .workspace:has(.problems-page) .nav-panel { display:none; }
+}
+@media (max-height:750px), (max-width:900px) {
+  .content:has(.problems-page) .problems-page { flex:auto; overflow:visible; }
+  .problems-page .mon-view { flex:none; overflow:visible; }
+  .problems-page .problem-grid { min-height:300px; }
+}
+.problems-page .operations-heading { padding: 8px 4px; gap: 8px; }
+.problems-heading-text { flex: 1 1 220px; overflow-wrap:anywhere; }
+.problems-page .operations-heading h1 { font-size:18px; }
+.mon-tools, .mon-nav, .mon-line, .mon-path { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.mon-tools { padding-bottom:8px; border-bottom:1px solid var(--line); }
+.mon-tools select { min-width:0; max-width:min(100%,240px); }
+.mon-nav { gap:2px; margin-right:auto; }
+.mon-nav button { padding:8px 12px; color:var(--text-secondary); font-weight:600; background:none; border:0; border-radius:5px; cursor:pointer; }
+.mon-nav button:hover { background:var(--surface-2); }
+.mon-nav button[aria-pressed=true] { color:var(--accent-text); background:var(--accent-soft); box-shadow:inset 0 -2px var(--accent); }
+.mon-view { flex:1; min-height:0; overflow:auto; overflow-wrap:anywhere; padding:0 6px 12px 0; }
+.mon-view .muted, .mon-note, .monitor-settings p { color:var(--text-secondary); font-size:var(--text-caption); }
+.mon-note { margin:6px 0 16px; max-width:100ch; line-height:1.55; }
+.mon-charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr)); gap:12px; }
+.mon-chart { border:1px solid var(--line); border-radius:8px; padding:14px; background:var(--surface-1); min-width:0; }
+.mon-line { justify-content:space-between; margin-block:4px; }
+.mon-chart b { margin-left:auto; color:var(--accent-text); }
+.mon-chart summary { cursor:pointer; color:var(--text-secondary); margin-top:10px; }
+.mon-plot { height:96px; display:flex; justify-content:flex-start; gap:1px; border-bottom:1px solid var(--line); margin-block:10px 6px; background:repeating-linear-gradient(to top,transparent 0 23px,var(--line-hair) 23px 24px); }
+.mon-plot span { flex:1; max-width:24px; background:linear-gradient(to top,var(--accent) var(--level),transparent var(--level)); }
+.mon-plot .gap { background:repeating-linear-gradient(45deg,transparent 0 4px,var(--text-muted) 4px 5px); }
+.mon-rank { display:grid; grid-template-columns:24px 2fr 1fr 1.3fr; align-items:center; gap:12px; }
+.mon-rank, .mon-chain { padding:12px 8px; border-bottom:1px solid var(--line-hair); }
+.mon-rank:hover, .mon-chain:hover { background:var(--surface-2); }
+.mon-rank progress { display:block; width:100%; height:8px; accent-color:var(--accent); }
+.mon-view .table-nav-link { text-align:left; white-space:normal; overflow-wrap:anywhere; max-width:100%; }
+.mon-chain strong { color:var(--accent-text); }
+.mon-path { margin-top:10px; }
+.monitor-settings fieldset[hidden] { display:none; }
+.monitor-settings .mon-nav { margin-block:12px; }
+.monitor-settings fieldset { padding:10px; display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:8px; align-items:center; margin:0 0 14px; border:1px solid var(--line); border-radius:6px; min-width:0; overflow-wrap:anywhere; }
+.monitor-settings legend { color:var(--accent-text); padding-inline:6px; font-weight:600; }
+.monitor-settings input { width:100%; min-width:0; }
+@container (max-width:660px) {
+  .mon-rank { grid-template-columns:20px minmax(0,1.5fr) minmax(0,1fr); gap:6px; }
+  .mon-rank button { grid-column:2/-1; }
+  .mon-nav button { padding:7px; }
+  .mon-tools select { flex:1 1 100px; }
 }

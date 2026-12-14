@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#1f252e">
   <!-- Тема ставится до отрисовки, чтобы тёмная тема не мигала светлой -->
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="css/styles.css?v=1.9.6">
+  <link rel="stylesheet" href="css/styles.css?v=1.10.0">
 </head>
 <body>
   <!-- Набор SVG-иконок для автономного режима (Google Material Symbols Offline Fallback) -->
@@ -90,7 +90,7 @@
     <nav class="view-tabs-strip" aria-label="Разделы консоли">
       <button class="view-tab-btn" data-view="clusters"><span class="material-symbols-outlined icon">hub</span>Кластеры <span class="view-tab-count"></span></button>
       <button class="view-tab-btn" data-view="infobases"><span class="material-symbols-outlined icon">database</span>Информационные базы <span class="view-tab-count"></span></button>
-      <button class="view-tab-btn" data-view="problems"><span class="material-symbols-outlined icon" aria-hidden="true">warning</span>Потенциальные проблемы</button>
+      <button class="view-tab-btn" data-view="problems" title="Потенциальные проблемы, нагрузка, блокировки и рейтинг"><span class="material-symbols-outlined icon" aria-hidden="true">monitoring</span>Мониторинг</button>
       <button class="view-tab-btn" data-view="keys" title="Программные и аппаратные лицензии 1С: СЛК, Guardant, Sentinel"><span class="material-symbols-outlined icon">verified</span>Лицензии <span class="view-tab-count"></span></button>
       <button class="view-tab-btn" data-view="repositories" title="Хранилища конфигураций 1С (TCP и HTTPS)"><span class="material-symbols-outlined icon">source</span>Хранилища <span class="view-tab-count"></span></button>
       <button class="view-tab-btn superadmin-only" data-view="registry" title="Серверы RAS в консоли: добавление, проверка подключения, удаление (только администраторы консоли)"><span class="material-symbols-outlined icon">dns</span>Серверы RAS <span class="view-tab-count"></span></button>
@@ -238,6 +238,7 @@
   <div id="modalRoot"></div>
   <div id="toastRoot" class="toast-root" role="status" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="js/app.js?v=1.9.6"></script>
+  <script src="js/monitor.js?v=1.10.0"></script>
+  <script src="js/app.js?v=1.10.0"></script>
 </body>
 </html>

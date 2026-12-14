@@ -290,7 +290,7 @@ public sealed class ClusterConsoleService(
 
     // ---------- Информационные базы ----------
 
-    public async Task<IReadOnlyList<InfobaseSummary>> GetInfobasesAsync(ConsoleUser user, string serverKey, Guid clusterId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<InfobaseSummary>> GetInfobasesAsync(ConsoleUser user, string serverKey, Guid clusterId, CancellationToken ct = default, bool summariesOnly = false)
     {
         var summaries = await RunAsync(user, serverKey, clusterId, CredentialScope.Cluster,
             c => c.GetInfobasesAsync(clusterId, ct), ct, includeInfobaseRules: true).ConfigureAwait(false);
@@ -301,7 +301,7 @@ public sealed class ClusterConsoleService(
             summaries = summaries.Where(baseInfo =>
                 user.RoleForCluster(server, clusterId, name, alias, infobaseId: baseInfo.Id) >= ConsoleRole.Viewer).ToList();
         }
-        if (summaries.Count == 0) return summaries;
+        if (summariesOnly || summaries.Count == 0) return summaries;
 
         var enriched = new List<InfobaseSummary>(summaries.Count);
         foreach (var s in summaries)

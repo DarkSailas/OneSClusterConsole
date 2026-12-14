@@ -26,6 +26,53 @@ public sealed class DbmsCheckService : IDbmsCheckService
         _logger = logger;
     }
 
+    public async Task<SqlSnapshot> ReadSnapshotAsync(string dbms, string server, string database, int spid, CancellationToken ct)
+    {
+        if (!string.Equals(dbms, "MSSQLServer", StringComparison.OrdinalIgnoreCase))
+            return new("Просмотр запросов поддерживается только для Microsoft SQL Server.");
+        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(database) ||
+            !_config.SqlSnapshotServers.Contains(server, StringComparer.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(_config.DefaultSqlUsername) || string.IsNullOrEmpty(_config.DefaultSqlPassword))
+            return new("Для этого сервера не настроен просмотр SQL. Проверьте SqlSnapshotServers и учётную запись мониторинга.");
+
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = server, InitialCatalog = database, UserID = _config.DefaultSqlUsername,
+            Password = _config.DefaultSqlPassword, ConnectTimeout = Math.Clamp(_config.ConnectionTimeoutSeconds, 1, 8),
+            TrustServerCertificate = _config.TrustServerCertificate, ApplicationName = "OneSClusterConsole"
+        };
+        try
+        {
+            await using var connection = new SqlConnection(builder.ConnectionString);
+            await connection.OpenAsync(ct).ConfigureAwait(false);
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandTimeout = 5;
+            cmd.CommandText = """
+                SELECT TOP (1) r.status, r.command, r.wait_type, r.blocking_session_id,
+                    r.cpu_time, r.total_elapsed_time, r.logical_reads, r.writes,
+                    LEFT(SUBSTRING(t.text, r.statement_start_offset / 2 + 1,
+                        (CASE WHEN r.statement_end_offset = -1 THEN DATALENGTH(t.text)
+                              ELSE r.statement_end_offset END - r.statement_start_offset) / 2 + 1), 4000)
+                FROM sys.dm_exec_requests r
+                OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t
+                WHERE r.session_id = @spid AND r.database_id = DB_ID() AND r.session_id <> @@SPID
+                ORDER BY r.start_time DESC, r.request_id DESC
+                """;
+            cmd.Parameters.Add("@spid", System.Data.SqlDbType.Int).Value = spid;
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+                return new("Активный запрос в этой базе не виден. Проверьте права мониторинга или повторите во время вызова.");
+            return new("Снимок SQL Server", reader.GetString(0), reader.GetString(1), reader[2] as string,
+                reader.IsDBNull(3) ? null : Convert.ToInt32(reader[3]), reader.GetInt32(4),
+                reader.GetInt32(5), reader.GetInt64(6), reader.GetInt64(7), reader[8] as string);
+        }
+        catch (SqlException ex)
+        {
+            _logger.LogWarning("Не удалось получить снимок SQL Server, код {Code}", ex.Number);
+            return new($"SQL Server недоступен или недостаточно прав (код {ex.Number}).");
+        }
+    }
+
     public async Task<DbmsCheckResult> CheckDatabaseExistsAsync(string? dbmsType, string? dbServer, string? dbName, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(dbServer) || string.IsNullOrWhiteSpace(dbName) || dbServer.Equals("Неизвестно", StringComparison.OrdinalIgnoreCase))

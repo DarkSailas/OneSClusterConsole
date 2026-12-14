@@ -91,7 +91,7 @@ public interface IClusterConsoleService
 
     Task<IReadOnlyDictionary<Guid, DbmsCheckResult>> CheckClusterInfobasesOnDbmsAsync(ConsoleUser user, string serverKey, Guid clusterId, CancellationToken ct = default);
 
-    Task<IReadOnlyList<InfobaseSummary>> GetInfobasesAsync(ConsoleUser user, string serverKey, Guid clusterId, CancellationToken ct = default);
+    Task<IReadOnlyList<InfobaseSummary>> GetInfobasesAsync(ConsoleUser user, string serverKey, Guid clusterId, CancellationToken ct = default, bool summariesOnly = false);
 
     Task<InfobaseInfo> GetInfobaseAsync(ConsoleUser user, string serverKey, Guid clusterId, Guid infobaseId, CancellationToken ct = default);
 

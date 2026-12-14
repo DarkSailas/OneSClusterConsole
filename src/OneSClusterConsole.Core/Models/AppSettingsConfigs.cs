@@ -210,6 +210,7 @@ public sealed class AuditLogConfig
 /// <summary>Параметры проверки наличия баз данных на СУБД (MSSQL, PostgreSQL).</summary>
 public sealed class DbmsConfig
 {
+    public string[] SqlSnapshotServers { get; set; } = [];
     public string DefaultSqlUsername { get; set; } = "";
     public string DefaultSqlPassword { get; set; } = "";
     public string DefaultPgUsername { get; set; } = "";

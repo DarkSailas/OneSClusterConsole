@@ -93,8 +93,8 @@ public class ClustersController(IClusterConsoleService console) : ControllerBase
     // ---------- Информационные базы ----------
 
     [HttpGet("servers/{serverKey}/clusters/{clusterId:guid}/infobases")]
-    public async Task<ActionResult<IReadOnlyList<InfobaseSummary>>> GetInfobases(string serverKey, Guid clusterId, CancellationToken ct) =>
-        Ok(await console.GetInfobasesAsync(CurrentUser, serverKey, clusterId, ct));
+    public async Task<ActionResult<IReadOnlyList<InfobaseSummary>>> GetInfobases(string serverKey, Guid clusterId, CancellationToken ct, [FromQuery] bool summariesOnly = false) =>
+        Ok(await console.GetInfobasesAsync(CurrentUser, serverKey, clusterId, ct, summariesOnly));
 
     [HttpGet("servers/{serverKey}/clusters/{clusterId:guid}/infobases/{infobaseId:guid}")]
     public async Task<ActionResult<InfobaseInfo>> GetInfobase(string serverKey, Guid clusterId, Guid infobaseId, CancellationToken ct) =>
@@ -150,6 +150,21 @@ public class ClustersController(IClusterConsoleService console) : ControllerBase
     [HttpGet("servers/{serverKey}/clusters/{clusterId:guid}/sessions")]
     public async Task<ActionResult<IReadOnlyList<SessionInfo>>> GetSessions(string serverKey, Guid clusterId, [FromQuery] Guid? infobaseId, CancellationToken ct) =>
         Ok(await console.GetSessionsAsync(CurrentUser, serverKey, clusterId, infobaseId, ct));
+
+    [HttpGet("servers/{serverKey}/clusters/{clusterId:guid}/sessions/{sessionId:guid}/sql")]
+    [Authorize(Policy = ConsolePolicies.SuperAdmin)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<SqlSnapshot>> GetSqlSnapshot(string serverKey, Guid clusterId, Guid sessionId,
+        [FromQuery] Guid infobaseId, [FromQuery] int spid, [FromServices] IDbmsCheckService dbms, CancellationToken ct)
+    {
+        if (infobaseId == Guid.Empty || spid is < 1 or > 32767) return BadRequest();
+        var sessions = await console.GetSessionsAsync(CurrentUser, serverKey, clusterId, infobaseId, ct);
+        var session = sessions.FirstOrDefault(s => s.Id == sessionId && s.InfobaseId == infobaseId);
+        if (session is null || !int.TryParse(session.DbProcInfo, out var current) || current != spid)
+            return Ok(new SqlSnapshot("Сеанс завершён или соединение уже изменилось. Обновите список сеансов."));
+        var info = await console.GetInfobaseAsync(CurrentUser, serverKey, clusterId, infobaseId, ct);
+        return Ok(await dbms.ReadSnapshotAsync(info.Dbms, info.DbServer, info.DbName, current, ct));
+    }
 
     [HttpPost("servers/{serverKey}/clusters/{clusterId:guid}/sessions/terminate")]
     [Authorize(Policy = ConsolePolicies.Operator)]
