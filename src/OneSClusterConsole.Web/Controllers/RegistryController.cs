@@ -171,10 +171,21 @@ public class RegistryController(IServerRegistry registry, IClusterConsoleService
 /// <summary>Журнал действий пользователей.</summary>
 [ApiController]
 [Route("api/audit")]
-[Authorize(Policy = ConsolePolicies.SuperAdmin)]
+[Authorize(Policy = ConsolePolicies.Viewer)]
 public class AuditController(IAuditLog audit) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<AuditEntry>>> Get([FromQuery] int limit = 500, CancellationToken ct = default) =>
-        Ok(await audit.ReadRecentAsync(limit, ct));
+        Ok((await audit.ReadRecentAsync(limit, ct)).Select(entry =>
+            HttpContext.GetConsoleUser().IsSuperAdmin || (entry.Success && entry.Action is "cluster-update" or "auth-login" or "agent-restart")
+                ? entry : entry with { Details = null }));
+
+    [HttpPost("views/{view}")]
+    public async Task<IActionResult> ViewOpened(string view)
+    {
+        if (view is not ("clusters" or "infobases" or "keys" or "repositories" or "registry" or "problems" or "audit"
+            or "server" or "cluster" or "infobase")) return BadRequest();
+        await audit.WriteAsync(HttpContext.GetConsoleUser(), "view", view);
+        return NoContent();
+    }
 }

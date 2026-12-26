@@ -17,6 +17,7 @@ public sealed class AuditLog(DataPaths paths, IOptions<AuditLogConfig> options, 
 
     public async Task WriteAsync(ConsoleUser user, string action, string target, string? details = null, bool success = true, CancellationToken cancellationToken = default)
     {
+        System.Diagnostics.Activity.Current?.SetCustomProperty("ConsoleAudited", true);
         var entry = new AuditEntry(DateTime.Now, user.Name, action, target, details, success);
         logger.LogInformation("AUDIT {User} {Action} {Target} {Details} success={Success}", user.Name, action, target, details, success);
 

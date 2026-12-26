@@ -179,6 +179,43 @@ public class ApiTests
     }
 
     [Fact]
+    public async Task Audit_AllRolesCanRead_AnonymousDenied()
+    {
+        await using var factory = new ConsoleWebFactory();
+        var viewer = factory.CreateClient(ConsoleRole.Viewer);
+        (await factory.CreateClient().GetAsync("/api/audit")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await viewer.PostAsync("/api/audit/views/clusters", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var entries = await viewer.GetFromJsonAsync<JsonElement>("/api/audit");
+        entries.EnumerateArray().Should().Contain(e => e.GetProperty("action").GetString() == "view");
+    }
+
+    [Theory]
+    [InlineData(ConsoleRole.Admin, HttpStatusCode.BadRequest)]
+    [InlineData(ConsoleRole.Viewer, HttpStatusCode.Forbidden)]
+    public async Task DropRejectsUnconfirmedIdentity(ConsoleRole role, HttpStatusCode expected)
+    {
+        await using var factory = new ConsoleWebFactory();
+        using var request = new HttpRequestMessage(HttpMethod.Delete,
+            $"/api/servers/demo/clusters/{Guid.NewGuid()}/infobases/{Guid.NewGuid()}")
+        {
+            Content = JsonContent.Create(new { username = "other", password = "test-marker" })
+        };
+        var client = factory.CreateClient(role);
+        (await client.SendAsync(request)).StatusCode.Should().Be(expected);
+        (await client.GetStringAsync("/api/audit")).Should().NotContain("test-marker");
+    }
+
+    [Fact]
+    public void NetHasp_MergesKeysByServerAndKey()
+    {
+        var key = new { source = 5, host = "host", product = "NetHASP", keyId = "K", total = 500, inUse = 31 };
+        var hosts = new List<OneSClusterConsole.Core.Models.LicenseHostStatus> { new() { Host = "HOST" } };
+        var report = JsonSerializer.SerializeToElement(new { checkedAt = DateTimeOffset.UtcNow, licenses = new[] { key, key, key with { source = 2 } } });
+        OneSClusterConsole.Core.Services.LicenseMonitor.MergeHasp(hosts, report);
+        hosts.Single().Licenses.Single().InUse.Should().Be(31);
+    }
+
+    [Fact]
     public async Task Licenses_ViewerReadsReport_RefreshRejectedWhenDisabled()
     {
         await using var factory = new ConsoleWebFactory();
@@ -534,7 +571,7 @@ public class ApiTests
 
         var audit = await admin.GetFromJsonAsync<JsonElement>("/api/audit");
         audit.EnumerateArray().Should().Contain(e => e.GetProperty("action").GetString() == "session-terminate");
-        (await operatorClient.GetAsync("/api/audit")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await operatorClient.GetAsync("/api/audit")).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

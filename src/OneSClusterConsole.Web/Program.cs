@@ -197,6 +197,37 @@ app.UseStaticFiles(new StaticFileOptions
 app.UseRouting();
 app.UseMiddleware<AntiForgeryHeaderMiddleware>();
 app.UseAuthentication();
+// Domain operations already write detailed audit records. Cover remaining commands
+// and rejected requests without logging query strings, credentials or payloads.
+app.Use(async (context, next) =>
+{
+    var request = context.Request;
+    if (context.User.Identity?.IsAuthenticated != true || !request.Path.StartsWithSegments("/api")
+        || HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
+    {
+        await next();
+        return;
+    }
+    var user = context.GetConsoleUser();
+    var activity = System.Diagnostics.Activity.Current;
+    bool ok = false;
+    try
+    {
+        await next();
+        ok = context.Response.StatusCode < 400;
+    }
+    finally
+    {
+        if (activity?.GetCustomProperty("ConsoleAudited") is not true)
+        {
+            var route = request.RouteValues;
+            var target = string.Join("/", new[] { "serverKey", "clusterId", "infobaseId" }
+                .Where(route.ContainsKey).Select(k => route[k]));
+            await context.RequestServices.GetRequiredService<IAuditLog>().WriteAsync(user,
+                $"{request.Method} {route["controller"]}.{route["action"]}", target, success: ok);
+        }
+    }
+});
 app.UseAuthorization();
 
 app.MapHealthChecks("/health").AllowAnonymous();

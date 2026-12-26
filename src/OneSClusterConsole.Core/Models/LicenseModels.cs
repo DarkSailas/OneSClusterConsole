@@ -6,6 +6,7 @@ namespace OneSClusterConsole.Core.Models;
 /// </summary>
 public sealed class LicensesConfig
 {
+    public string MonitorReportUrl { get; set; } = "";
     public bool Enabled { get; set; } = true;
 
     /// <summary>Интервал фонового опроса; первый проход — сразу после запуска.</summary>
@@ -45,6 +46,7 @@ public enum LicenseSource
 
     /// <summary>Sentinel License Manager (служба hasplms).</summary>
     Sentinel,
+    LegacyHasp,
 }
 
 public enum LicenseHealth
@@ -126,6 +128,7 @@ public sealed record LicenseHostStatus
 
 public sealed record LicenseReport
 {
+    public string MonitorNote { get; init; } = "";
     public DateTimeOffset? CheckedAt { get; init; }
     public bool IsRunning { get; init; }
 

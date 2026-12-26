@@ -31,7 +31,7 @@ public sealed record ApplyAssignmentRulesRequest(AssignmentApplyMode Mode);
 /// <summary>Дерево серверов и объекты кластеров 1С.</summary>
 [ApiController]
 [Route("api")]
-public class ClustersController(IClusterConsoleService console) : ControllerBase
+public partial class ClustersController(IClusterConsoleService console) : ControllerBase
 {
     private ConsoleUser CurrentUser => HttpContext.GetConsoleUser();
 
@@ -124,10 +124,13 @@ public class ClustersController(IClusterConsoleService console) : ControllerBase
     }
 
     [HttpDelete("servers/{serverKey}/clusters/{clusterId:guid}/infobases/{infobaseId:guid}")]
-    [Authorize(Policy = ConsolePolicies.SuperAdmin)]
-    public async Task<IActionResult> DropInfobase(string serverKey, Guid clusterId, Guid infobaseId, [FromQuery] InfobaseDropMode mode = InfobaseDropMode.KeepDatabase, CancellationToken ct = default)
+    [Authorize(Policy = ConsolePolicies.Admin)]
+    public async Task<IActionResult> DropInfobase(string serverKey, Guid clusterId, Guid infobaseId,
+        [FromBody] LoginRequest confirmation, [FromQuery] InfobaseDropMode mode = InfobaseDropMode.KeepDatabase, CancellationToken ct = default)
     {
-        await console.DropInfobaseAsync(CurrentUser, serverKey, clusterId, infobaseId, mode, ct);
+        var user = await ConfirmAsync(confirmation.Username, confirmation.Password, ct);
+        if (user is null) return BadRequest(new { message = "Проверьте учётную запись и пароль текущего пользователя." });
+        await console.DropInfobaseAsync(user, serverKey, clusterId, infobaseId, mode, ct);
         return NoContent();
     }
 

@@ -73,12 +73,30 @@ public sealed class LicenseMonitor : ILicenseMonitor, IDisposable
             new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, _config.MaxParallelHosts) },
             async (i, ct) => results[i] = await CheckHostAsync(hosts[i], ct).ConfigureAwait(false)).ConfigureAwait(false);
 
+        var merged = results.ToList();
+        string note = "";
+        if (!string.IsNullOrWhiteSpace(_config.MonitorReportUrl))
+        {
+            try
+            {
+                using var response = await _http.GetAsync(_config.MonitorReportUrl);
+                response.EnsureSuccessStatusCode();
+                using var doc = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+                note = MergeHasp(merged, doc.RootElement);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Ошибка чтения NetHASP");
+                note = "NetHASP · нет связи с OneSLicenseMonitor";
+            }
+        }
         var report = new LicenseReport
         {
             CheckedAt = DateTimeOffset.Now,
             IntervalMinutes = _config.IntervalMinutes,
             Enabled = _config.Enabled && hosts.Count > 0,
-            Hosts = results,
+            Hosts = merged,
+            MonitorNote = note,
         };
         lock (_gate)
         {
@@ -87,6 +105,42 @@ public sealed class LicenseMonitor : ILicenseMonitor, IDisposable
         _logger.LogInformation("Серверы ключей опрошены: {Hosts}, с ошибками {Errors}, с предупреждениями {Warnings}",
             results.Length, results.Count(r => r.Health == LicenseHealth.Error), results.Count(r => r.Health == LicenseHealth.Warn));
         return report;
+    }
+
+    public static string MergeHasp(List<LicenseHostStatus> hosts, System.Text.Json.JsonElement report)
+    {
+        var time = report.GetProperty("checkedAt").GetDateTimeOffset();
+        if (time < DateTimeOffset.UtcNow.AddMinutes(-20))
+            return "NetHASP · устаревшие данные исключены";
+        var keys = report.GetProperty("licenses").EnumerateArray()
+            .Where(x => x.GetProperty("source").ToString() is "5" or "LegacyHasp")
+            .GroupBy(x => x.GetProperty("host").GetString()!, StringComparer.OrdinalIgnoreCase);
+        int count = 0;
+        foreach (var group in keys)
+        {
+            int index = hosts.FindIndex(x => x.Host.Equals(group.Key, StringComparison.OrdinalIgnoreCase));
+            var host = index < 0 ? new LicenseHostStatus { Host = group.Key, CheckedAt = time,
+                Environment = group.First().TryGetProperty("environment", out var env) ? env.GetString() ?? "" : "" }
+                : hosts[index];
+            var licenses = host.Licenses.ToList();
+            foreach (var row in group)
+            {
+                string key = row.GetProperty("keyId").GetString()!;
+                if (string.IsNullOrWhiteSpace(key) || licenses.Any(x => x.KeyId == key)) continue;
+                licenses.Add(new LicenseRecord
+                {
+                    Source = LicenseSource.LegacyHasp, Product = row.GetProperty("product").GetString() ?? "NetHASP",
+                    KeyId = key, Medium = "Аппаратная", LicenseType = "Сетевой HASP",
+                    Total = row.TryGetProperty("total", out var total) && total.ValueKind == System.Text.Json.JsonValueKind.Number ? total.GetInt32() : null,
+                    InUse = row.TryGetProperty("inUse", out var used) && used.ValueKind == System.Text.Json.JsonValueKind.Number ? used.GetInt32() : null
+                });
+                count++;
+            }
+            var updated = host with { Licenses = licenses };
+            if (index < 0) hosts.Add(updated);
+            else hosts[index] = updated;
+        }
+        return $"NetHASP · {count} ключей ({time.ToLocalTime():HH:mm})";
     }
 
     private async Task<LicenseHostStatus> CheckHostAsync(DiscoveryHost target, CancellationToken ct)

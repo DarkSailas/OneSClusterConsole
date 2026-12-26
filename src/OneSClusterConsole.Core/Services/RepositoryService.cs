@@ -14,6 +14,7 @@ namespace OneSClusterConsole.Core.Services;
 /// </summary>
 public sealed class RepositoryService : IRepositoryService
 {
+    private readonly IWindowsServiceManager? _services;
     private readonly RepositoriesConfig _config;
     private readonly DataPaths _paths;
     private readonly ILogger<RepositoryService> _logger;
@@ -21,8 +22,9 @@ public sealed class RepositoryService : IRepositoryService
     private readonly SemaphoreSlim _refreshGate = new(1);
     private RepositoryReport _current;
 
-    public RepositoryService(IOptions<ConsoleConfig> options, DataPaths paths, ILogger<RepositoryService> logger)
+    public RepositoryService(IOptions<ConsoleConfig> options, DataPaths paths, ILogger<RepositoryService> logger, IWindowsServiceManager? services = null)
     {
+        _services = services;
         _config = options.Value.Repositories;
         _paths = paths;
         _logger = logger;
@@ -75,8 +77,46 @@ public sealed class RepositoryService : IRepositoryService
         }
 
         var (items, source, sourceUpdatedAt, sourceKind) = ReadExport(includeNetwork);
+        if (includeNetwork && _services != null && !string.IsNullOrWhiteSpace(_config.ServerHost))
+        {
+            try
+            {
+                var host = _config.ServerHost;
+                var servers = _services.GetServicesAsync(host).GetAwaiter().GetResult()
+                    .Where(s => s.Kind == OneSServiceKind.Crserver).ToList();
+                if (servers.Count == 0) throw new InvalidOperationException("Службы crserver не обнаружены");
+                var live = new List<RepositoryItem>();
+                foreach (var server in servers)
+                {
+                    var root = new DirectoryInfo(WindowsServiceManager.Share(host, server.Directory));
+                    foreach (var dir in root.EnumerateDirectories())
+                    {
+                        if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                        var db = dir.EnumerateFiles("1cv8ddb.1CD").FirstOrDefault();
+                        if (db == null) continue;
+                        int port = server.Port ?? 1542;
+                        var old = items.FirstOrDefault(x => x.Port == port &&
+                            x.Repository.Equals(dir.Name, StringComparison.OrdinalIgnoreCase));
+                        live.Add((old ?? new RepositoryItem()) with
+                        {
+                            Repository = dir.Name, Platform = server.PlatformVersion, Host = host, Port = port,
+                            Directory = Path.Combine(server.Directory, dir.Name),
+                            OldAddress = $"tcp://{host}:{port}/{dir.Name}",
+                            LastModified = db.LastWriteTimeUtc.ToString("O")
+                        });
+                    }
+                }
+                return BuildReport(live, host, DateTimeOffset.Now, "live");
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Не удалось прочитать каталоги crserver"); }
+        }
+        return BuildReport(items, source, sourceUpdatedAt, sourceKind);
+    }
+
+    private RepositoryReport BuildReport(List<RepositoryItem> items, string source, DateTimeOffset? sourceUpdatedAt, string sourceKind)
+    {
         var normalized = items
-            .GroupBy(i => i.Repository, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(i => sourceKind == "live" ? $"{i.Port}/{i.Repository}" : i.Repository, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
             .OrderBy(i => i.Repository)
             .ToList();
@@ -121,8 +161,9 @@ public sealed class RepositoryService : IRepositoryService
             ServerHost = serverHost,
             ServerStatus = sourceKind switch
             {
-                "snapshot" => "Локальная копия",
-                "export" => "Выгрузка CSV",
+                "live" => "С сервера · crserver",
+                "snapshot" => "Резервная копия",
+                "export" => "Резервная выгрузка CSV",
                 _ => "Нет данных"
             },
             Instances = instances

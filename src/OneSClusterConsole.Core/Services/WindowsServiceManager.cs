@@ -110,11 +110,13 @@ public sealed partial class WindowsServiceManager(IOptions<ConsoleConfig> option
         ReturnImmediately = false,
     };
 
-    private ManagementScope Connect(string host)
+    private ManagementScope Connect(string host) => ConnectHost(host, _config.WmiTimeoutSeconds);
+
+    internal static ManagementScope ConnectHost(string host, int timeout)
     {
         var scope = new ManagementScope($@"\\{host}\root\cimv2", new ConnectionOptions
         {
-            Timeout = TimeSpan.FromSeconds(_config.WmiTimeoutSeconds),
+            Timeout = TimeSpan.FromSeconds(timeout),
             Impersonation = ImpersonationLevel.Impersonate,
             Authentication = AuthenticationLevel.PacketPrivacy,
             EnablePrivileges = true,

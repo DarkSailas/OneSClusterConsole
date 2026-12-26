@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#1f252e">
   <!-- Тема ставится до отрисовки, чтобы тёмная тема не мигала светлой -->
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="css/styles.css?v=1.10.0">
+  <link rel="stylesheet" href="css/styles.css?v=1.12.0">
 </head>
 <body>
   <!-- Набор SVG-иконок для автономного режима (Google Material Symbols Offline Fallback) -->
@@ -78,9 +78,6 @@
           </summary>
           <div class="account-menu">
             <div class="user-badge" id="userBadge"></div>
-            <button type="button" id="btnAudit" class="btn btn-ghost superadmin-only">
-              <span class="material-symbols-outlined icon" aria-hidden="true">menu_book</span>Журнал действий
-            </button>
           </div>
         </details>
       </div>
@@ -93,6 +90,7 @@
       <button class="view-tab-btn" data-view="problems" title="Потенциальные проблемы, нагрузка, блокировки и рейтинг"><span class="material-symbols-outlined icon" aria-hidden="true">monitoring</span>Мониторинг</button>
       <button class="view-tab-btn" data-view="keys" title="Программные и аппаратные лицензии 1С: СЛК, Guardant, Sentinel"><span class="material-symbols-outlined icon">verified</span>Лицензии <span class="view-tab-count"></span></button>
       <button class="view-tab-btn" data-view="repositories" title="Хранилища конфигураций 1С (TCP и HTTPS)"><span class="material-symbols-outlined icon">source</span>Хранилища <span class="view-tab-count"></span></button>
+      <button class="view-tab-btn" data-view="audit"><span class="material-symbols-outlined icon" aria-hidden="true">menu_book</span>Журнал действий</button>
       <button class="view-tab-btn superadmin-only" data-view="registry" title="Серверы RAS в консоли: добавление, проверка подключения, удаление (только администраторы консоли)"><span class="material-symbols-outlined icon">dns</span>Серверы RAS <span class="view-tab-count"></span></button>
       <button id="btnMetrics" aria-controls="metricsStrip" aria-expanded="false" class="btn btn-ghost metrics-toggle" title="Показать или скрыть сводку: серверы, кластеры, базы, лицензии, обнаружение">
         <span class="material-symbols-outlined icon">bar_chart</span><span>Сводка</span>
@@ -238,7 +236,7 @@
   <div id="modalRoot"></div>
   <div id="toastRoot" class="toast-root" role="status" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="js/monitor.js?v=1.10.0"></script>
-  <script src="js/app.js?v=1.10.0"></script>
+  <script src="js/monitor.js?v=1.12.0"></script>
+  <script src="js/app.js?v=1.12.0"></script>
 </body>
 </html>

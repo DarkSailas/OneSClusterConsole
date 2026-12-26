@@ -324,7 +324,7 @@ function findServer(serverKey) {
   const sShort = sHost.split('.')[0];
   const sPort = parseInt(s.split(':')[1], 10) || 0;
 
-  // 1a. Поиск по совпадению хоста и порта RAS (например lab-s-app03:9003)
+  // 1a. Поиск по совпадению хоста и порта RAS (например ras-example:9003)
   if (sPort) {
     found = state.tree.find(n => {
       const nHost = (n.server.host || '').toLowerCase();
@@ -336,7 +336,7 @@ function findServer(serverKey) {
     if (found) return found;
   }
 
-  // 1b. Поиск по порту кластера 1С (если в ссылке указан хост и порт кластера 1С, например lab-s-app05:9001 или lab-s-app-dev:1541)
+  // 1b. Поиск по порту кластера 1С (если в ссылке указан хост и порт кластера 1С, например ras-example:9001 или ras-dev:1541)
   if (sPort) {
     found = state.tree.find(n => {
       const nHost = (n.server.host || '').toLowerCase();
@@ -347,7 +347,7 @@ function findServer(serverKey) {
     if (found) return found;
   }
 
-  // 2. Поиск по совпадению хоста или короткого имени хоста (без доменного суффикса example.int)
+  // 2. Поиск по совпадению хоста или короткого имени хоста (без доменного суффикса example.org)
   found = state.tree.find(n => {
     const nHost = (n.server.host || '').toLowerCase();
     const nShort = nHost.split('.')[0];
@@ -2833,7 +2833,7 @@ function saveTreeState() {
 // Также полностью поддерживаются легаси-ссылки:
 //   #/server/{сервер}/cluster/{кластер}/infobase/{база}
 
-const HOME_VIEWS = ['clusters', 'infobases', 'keys', 'repositories', 'registry', 'problems'];
+const HOME_VIEWS = ['clusters', 'infobases', 'keys', 'repositories', 'registry', 'problems', 'audit'];
 const CLUSTER_SECTIONS = new Set(['sessions', 'connections', 'locks', 'problems', 'processes', 'infobases', 'working-servers', 'managers', 'services', 'assignment-rules', 'security-profiles', 'licenses', 'admins']);
 
 function cleanServerKey(serverKey) {
@@ -3537,7 +3537,7 @@ async function removeServers(rows) {
 
 // ---------- Ключи защиты: службы и мониторы серверов лицензий ----------
 
-const LICENSE_SOURCES = { Slk: '1С:СЛК', Guardant: 'Guardant', Sentinel: 'Sentinel' };
+const LICENSE_SOURCES = { LegacyHasp: 'NetHASP', Slk: '1С:СЛК', Guardant: 'Guardant', Sentinel: 'Sentinel' };
 const LICENSE_HEALTH = { Ok: ['Норма', 'ok'], Warn: ['Внимание', 'warn'], Error: ['Ошибка', 'error'] };
 
 /** Отчёт опроса; force или ещё не опрошено — внеочередной опрос (ответ после его завершения). */
@@ -3838,7 +3838,7 @@ function createKeysView() {
 
   const group = panelGroup('keys', [
     { title: 'Программные лицензии', element: sectionBlock({ title: 'Программные лицензии', meta: metaSw, note: noteSw, body: software.element, fit: true }) },
-    { title: 'Аппаратные ключи', element: sectionBlock({ title: 'Аппаратные ключи (USB)', meta: metaHw, note: noteHw, body: hardware.element, fit: true }) },
+    { title: 'Аппаратные ключи', element: sectionBlock({ title: 'Аппаратные ключи и NetHASP', meta: metaHw, note: noteHw, body: hardware.element, fit: true }) },
     { title: 'Все лицензии', element: sectionBlock({ title: 'Все лицензии', meta: metaAll, note: noteAll, body: licenses.element, fit: true }) },
     { title: 'Серверы ключей', element: sectionBlock({ title: 'Серверы ключей', meta: metaHosts, note: noteHosts, body: hosts.element, fit: true }) },
   ], 'tabs');
@@ -3982,7 +3982,7 @@ function renderKeys() {
     : !report ? 'Загрузка…'
       : !report.enabled ? 'Мониторинг выключен: заполните Console:Licenses:Servers в appsettings.json'
         : report.isRunning ? 'Идёт опрос служб и мониторов лицензий…'
-          : `Опрос каждые ${report.intervalMinutes} мин · последний ${report.checkedAt ? fmtDate(report.checkedAt) : '—'}`;
+          : `Опрос каждые ${report.intervalMinutes} мин · последний ${report.checkedAt ? fmtDate(report.checkedAt) : '—'}` + (report.monitorNote ? ' · ' + report.monitorNote : '');
 
   view.noteSw.textContent = statusNote;
   view.noteHw.textContent = statusNote;
@@ -4290,7 +4290,7 @@ function showRepositories() {
   renderMetrics();
   renderNav();
   renderRepositories();
-  loadRepositories();
+  loadRepositories(true);
 }
 
 function repositoriesTile() {
@@ -4327,6 +4327,7 @@ function canOpenView(view) {
 
 function openView(view) {
   if (!canOpenView(view)) return;
+  recordView(view);
   state.view = view;
   state.selected = null;
   saveTreeState();
@@ -4430,6 +4431,7 @@ function renderMetrics() {
 }
 
 function renderHome() {
+  if (state.view === 'audit') return;
   if (state.view === 'problems') return;
   if (!canOpenView(state.view)) return;
   if (state.view === 'keys') {
@@ -4459,6 +4461,7 @@ function renderOverview() {
 }
 
 function showHome() {
+  if (state.view === 'audit') return openAudit();
   if (!canOpenView(state.view)) state.view = 'clusters';
   if (state.view === 'problems') return showGlobalProblems();
   if (state.view === 'keys') {
@@ -4845,6 +4848,13 @@ function renderNav() {
           cls: `nav-infobase${ib.sessionsDeny || ib.scheduledJobsDeny ? ' nav-infobase-locked' : ''}`,
           ico: 'database',
           badges,
+          onContextMenu: () => {
+            const ctx = { serverKey, clusterId: cluster.id, infobaseId: ib.id, infobaseName: ib.name };
+            return [
+              { text: 'Открыть', action: () => select({ type: 'infobase', ...ctx }) },
+              { text: 'Удалить базу…', danger: true, hidden: !canOn(ctx, 'Admin'), action: () => dropInfobase(ctx, ib) },
+            ];
+          },
           selection: { type: 'infobase', serverKey, clusterId: cluster.id, infobaseId: ib.id, infobaseName: ib.name },
         });
       })
@@ -4863,7 +4873,7 @@ function renderNav() {
     const clusterLabel = cluster.alias || cluster.name;
     const isKnownEmpty = bases && bases.length === 0;
     const clusterMeta = isKnownEmpty ? '0' : '';
-    const clusterSub = endpoint;
+    const clusterSub = [cluster.alias && 'Имя 1С: ' + cluster.name, endpoint].filter(Boolean).join(' · ');
 
     const clusterContextMenu = () => [
         { text: 'Открыть кластер', action: () => select({ type: 'cluster', serverKey, clusterId: cluster.id }) },
@@ -4893,13 +4903,9 @@ function renderNav() {
     const address = node.server.key;
     const description = node.server.description?.trim();
     const customName = description && description.toLowerCase() !== address.toLowerCase() ? description : '';
-    const clusterNames = node.clusters.map(c => c.alias || c.name).filter(Boolean);
-    const primaryCluster = clusterNames[0] || '';
-    const serverLabel = customName || (node.clusters.length === 1 ? primaryCluster : address) || address;
-    const endpoints = [...new Set(node.clusters.map(clusterAddress).filter(Boolean))];
+    const serverLabel = serverTitle(node);
     const ras = 'RAS ' + (node.server.port ?? address);
-    const server1c = endpoints.length ? endpoints.join(', ') : '';
-    const serverSub = endpoints.length === 1 ? [endpoints[0], ras].join(' · ') : (serverLabel === address ? '' : 'RAS ' + address);
+    const serverSub = [customName ? 'RAS ' + address : 'Сервер RAS', 'Кластеров: ' + node.clusters.length].join(' · ');
     // По адресу RAS или описанию показываем весь сервер, по адресу 1С — совпавшие кластеры.
     const serverHit = envHit || hit(address, customName, ras);
     const clusterNodes = () => node.clusters.map(c => clusterNode(node, c, serverHit)).filter(Boolean);
@@ -4913,9 +4919,10 @@ function renderNav() {
       meta: node.error ? el('span', { class: 'badge-offline' }, 'Нет связи') : '',
       cls: `nav-server${node.error ? ' nav-error' : ''}`,
       ico: 'server',
-      title: [customName, `RAS ${address}`, server1c, clusterNames.join(', '), node.agentVersion, node.error].filter(Boolean).join(' · '),
+      title: [customName, `RAS ${address}`, node.clusters.map(c => (c.alias || c.name) + ' · ' + clusterAddress(c)).join(', '), node.agentVersion, node.error].filter(Boolean).join(' · '),
       selection: { type: 'server', serverKey: node.server.key },
       onContextMenu: () => [
+        { text: 'Перезапустить службу 1С…', hidden: !canOn({serverKey: address}, 'Viewer'), action: () => restartDialog(address) },
         { text: 'Подписать подключение…', hidden: !state.me.isSuperAdmin, action: () => editServerEntry(node.server) },
         { text: 'Открыть сервер', action: () => select({ type: 'server', serverKey: address }) },
         { text: 'Копировать адрес RAS', action: () => copyText(address, 'Адрес RAS скопирован') },
@@ -4972,7 +4979,12 @@ function renderNav() {
 
 // ---------- Навигация ----------
 
+function recordView(view) {
+  if (view) api('POST', '/api/audit/views/' + encodeURIComponent(view)).catch(() => {});
+}
+
 function select(selection) {
+  if (selection) recordView(selection.type);
   state.selected = selection;
   if (selection) {
     state.view = 'clusters';
@@ -4996,7 +5008,7 @@ function select(selection) {
   }
 }
 
-const VIEW_TITLES = { problems: 'Мониторинг', clusters: 'Кластеры', infobases: 'Информационные базы', keys: 'Лицензии', repositories: 'Хранилища 1С', registry: 'Серверы RAS' };
+const VIEW_TITLES = { audit: 'Журнал действий', problems: 'Мониторинг', clusters: 'Кластеры', infobases: 'Информационные базы', keys: 'Лицензии', repositories: 'Хранилища 1С', registry: 'Серверы RAS' };
 
 /** Путь к открытому объекту; первый элемент возвращает к таблице обзора. На обзоре строка скрыта. */
 function setBreadcrumbs(...parts) {
@@ -6193,7 +6205,7 @@ async function loadInfobaseCard(card, ctx, reload) {
             {
               text: 'Удалить информационную базу…',
               danger: true,
-              hidden: !state.me.isSuperAdmin,
+              hidden: !canOn(ctx, "Admin"),
               action: () => dropInfobase(ctx, info),
             },
           ].filter(Boolean)),
@@ -6443,7 +6455,7 @@ function infobaseMenu(ctx, rows, after) {
     { text: 'Запретить регламентные задания', hidden: !rows.every(r => canOn(ibCtx(r), 'Operator')), action: () => bulk({ scheduledJobsDeny: true }, 'Регламентные запрещены') },
     { text: 'Разрешить регламентные задания', hidden: !rows.every(r => canOn(ibCtx(r), 'Operator')), action: () => bulk({ scheduledJobsDeny: false }, 'Регламентные разрешены') },
     '-',
-    { text: 'Удалить базу…', danger: true, hidden: !single || !state.me.isSuperAdmin, action: () => dropInfobase(ibCtx(single), single).then(after) },
+    { text: 'Удалить базу…', danger: true, hidden: !single || !canOn(ibCtx(single), "Admin"), action: () => dropInfobase(ibCtx(single), single).then(after) },
   ];
 }
 
@@ -6650,8 +6662,8 @@ function infobaseForm(ctx, info, after) {
 }
 
 function dropInfobase(ctx, info) {
-  if (!state.me.isSuperAdmin) {
-    toast('Удаление информационной базы доступно только администраторам сервиса', 'error');
+  if (!canOn(ctx, "Admin")) {
+    toast('Удаление информационной базы доступно только администраторам кластера', 'error');
     return Promise.resolve(false);
   }
   return new Promise(resolve => {
@@ -6659,6 +6671,7 @@ function dropInfobase(ctx, info) {
       el('option', { value: 'KeepDatabase' }, 'Только удалить из кластера, базу данных оставить'),
       el('option', { value: 'ClearDatabase' }, 'Очистить базу данных'),
       el('option', { value: 'DropDatabase' }, 'Удалить базу данных в СУБД'));
+    const account = el('input', { autocomplete: 'username', placeholder: state.me.name, required: true });
     const confirmName = el('input', { type: 'text', placeholder: info.name });
     const passInput = el('input', {
       type: 'password',
@@ -6684,6 +6697,7 @@ function dropInfobase(ctx, info) {
         el('div', { class: 'form-grid' },
           ...formField('Что сделать с БД', mode),
           ...formField('Имя базы для подтверждения', confirmName),
+          ...formField('Учётная запись', account),
           ...formField('Пароль администратора', passInput)
         ),
       ],
@@ -6699,7 +6713,13 @@ function dropInfobase(ctx, info) {
               confirmName.focus();
               return false;
             }
-            const password = passInput.value?.trim();
+            if (!account.value.trim()) {
+              error.textContent = 'Введите учётную запись.';
+              error.style.display = 'block';
+              account.focus();
+              return false;
+            }
+            const password = passInput.value;
             if (!password) {
               error.textContent = 'Введите пароль вашей учетной записи для подтверждения.';
               error.style.display = 'block';
@@ -6708,21 +6728,7 @@ function dropInfobase(ctx, info) {
             }
 
             try {
-              error.style.display = 'none';
-              const check = await api('POST', '/api/auth/verify-password', { password });
-              if (!check?.ok) {
-                error.textContent = check?.message || 'Неверный пароль. Удаление отменено.';
-                error.style.display = 'block';
-                return false;
-              }
-            } catch (err) {
-              error.textContent = err.message || 'Ошибка проверки пароля. Удаление отменено.';
-              error.style.display = 'block';
-              return false;
-            }
-
-            try {
-              await api('DELETE', `${clusterUrl(ctx.serverKey, ctx.clusterId)}/infobases/${ctx.infobaseId}?mode=${mode.value}`, undefined, ctx);
+              await api('DELETE', `${clusterUrl(ctx.serverKey, ctx.clusterId)}/infobases/${ctx.infobaseId}?mode=${mode.value}`, { username: account.value.trim(), password }, ctx);
               toast(`База ${info.name} удалена`, 'ok');
               state.infobases.delete(cacheKey(ctx.serverKey, ctx.clusterId));
               resolve(true);
@@ -7189,7 +7195,19 @@ function editServerEntry(entry, after = null) {
   setTimeout(() => (creating ? f.host : f.description).focus(), 30);
 }
 
+let auditRequest = 0;
 async function openAudit() {
+  renderNav();
+  const request = ++auditRequest;
+  state.refreshCurrent = openAudit;
+  setBreadcrumbs();
+  const panel = el('section', { class: 'card operations-page' },
+    el('header', { class: 'operations-heading' }, el('h1', {}, 'Журнал действий'),
+      el('span', {}, 'Последние 1 000 событий'),
+      el('button', { class: 'btn', onclick: openAudit }, 'Обновить')));
+  const message = el('p', { role: 'status' }, 'Загрузка событий…');
+  panel.append(message);
+  setContent(panel);
   try {
     const entries = await api('GET', '/api/audit?limit=1000');
     const grid = new DataGrid({
@@ -7198,17 +7216,51 @@ async function openAudit() {
       columns: [
         { key: 'timestamp', title: 'Время', fmt: fmtDate },
         { key: 'user', title: 'Пользователь' },
-        { key: 'action', title: 'Действие' },
+        { key: 'action', title: 'Действие', fmt: a => ({ 'auth-login': 'Вход', 'cluster-update': 'Изменение кластера', 'agent-restart': 'Перезапуск агента', 'agent-restart-clear-cache': 'Перезапуск с очисткой кэша', 'infobase-drop': 'Удаление базы', view: 'Просмотр' })[a] || a },
         { key: 'target', title: 'Объект' },
         { key: 'details', title: 'Подробности' },
         { key: 'success', title: 'Успешно', fmt: fmtBool },
       ],
     });
     grid.setRows(entries);
-    openModal({ title: 'Журнал действий', wide: true, cls: 'audit-dialog', rememberSize: false, body: el('div', { class: 'modal-grid' }, grid.element), buttons: [{ text: 'Закрыть' }] });
+    if (request === auditRequest && panel.isConnected) message.replaceWith(grid.element);
   } catch (e) {
-    toast(e.message, 'error');
+    message.textContent = e.message;
   }
+}
+
+async function restartDialog(key) {
+  const url = '/api/servers/' + encodeURIComponent(key) + '/agents';
+  try {
+    const agents = await api('GET', url);
+    if (!agents.length) return toast('Работающих служб агента 1С нет', 'error');
+    const service = el('select', {}, ...agents.map(a => el('option', { value: a.name }, a.name + ' · порт ' + a.port)));
+    const clear = el('input', { type: 'checkbox' });
+    const user = el('input', { autocomplete: 'username', placeholder: state.me.name });
+    const pass = el('input', { type: 'password', autocomplete: 'current-password' });
+    const error = el('div', { class: 'modal-error', role: 'alert' });
+    openModal({
+      title: 'Перезапуск службы · ' + key,
+      body: [
+        el('p', {}, 'Сеансы всех кластеров выбранного агента будут прерваны.'),
+        el('div', { class: 'form-grid' },
+          ...formField('Агент 1С', service),
+          ...formField('Учётная запись', user),
+          ...formField('Пароль', pass)),
+        el('label', {}, clear, ' Очистить кэш сеансов (snccntx) с сохранением резервной копии'), error],
+      buttons: [{ text: 'Отмена' }, { text: 'Перезапустить', cls: 'btn-danger', onClick: async () => {
+        if (!user.value.trim() || !pass.value) { error.textContent = 'Введите учётную запись и пароль'; return false; }
+        try {
+          error.textContent = 'Перезапуск службы…';
+          await api('POST', url, { username: user.value.trim(), password: pass.value, name: service.value, clearCache: clear.checked });
+          toast('Служба запущена', 'ok');
+          loadTree();
+          return true;
+        } catch (e) { error.textContent = e.message; return false; }
+        finally { pass.value = ''; }
+      }}],
+    });
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 // ---------- Быстрый переход (Ctrl+K) ----------
@@ -7903,23 +7955,9 @@ async function openAccessRulesModal() {
 }
 
 function createDeveloperAccessPanel(rules, clusters, onChange) {
-  const userSearch = el('input', { type: 'search', placeholder: 'Имя или логин', disabled: true });
-  const rows = el('tbody');
-  const table = el('table', { class: 'developer-access-table', 'aria-label': 'Доступ пользователей к кластерам' },
-    el('colgroup', {}, el('col', { class: 'developer-access-user-column' }), el('col'), el('col', { class: 'developer-access-action-column' })),
-    el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Пользователь'),
-      el('th', { scope: 'col' }, 'Назначенные кластеры'), el('th', { scope: 'col', 'aria-label': 'Действия' }))), rows);
-  const viewport = el('div', { class: 'developer-access-scroll', role: 'region',
-    'aria-label': 'Таблица доступа', tabindex: 0, hidden: true }, table);
-  const status = el('p', { class: 'developer-access-status', role: 'status' });
-  const retry = el('button', { type: 'button', class: 'btn', hidden: true, onclick: load }, 'Повторить загрузку');
-  const editor = el('section', { id: 'developerClusterEditor', hidden: true });
   const baseline = new Map();
   const draft = new Map();
   const baseGrants = new Map();
-  let users = [];
-  let activeEditor;
-
   const clusterKey = (serverKey, id) => JSON.stringify([serverKey.toLowerCase(), id.toLowerCase()]);
   const options = new Map(clusters.map(cluster => [clusterKey(cluster.serverKey, cluster.id), cluster]));
   const nameOf = cluster => cluster.alias || cluster.name;
@@ -7947,180 +7985,242 @@ function createDeveloperAccessPanel(rules, clusters, onChange) {
   const addressOf = cluster => cluster.address || cluster.serverKey;
   const detailOf = cluster => [cluster.env, addressOf(cluster), cluster.unavailable ? 'Недоступен' : ''].filter(Boolean).join(' · ');
 
-  function closeEditor() {
-    if (!activeEditor) return;
-    editor.replaceChildren();
-    editor.hidden = true;
-    activeEditor.button.setAttribute('aria-expanded', 'false');
-    activeEditor.button.removeAttribute('aria-controls');
-    activeEditor.button.textContent = 'Изменить';
-    activeEditor = undefined;
+  const people = new Map();
+  const pending = () => [...draft.values()].flatMap(items => [...items.values()]);
+  const button = (text, onclick, cls = 'btn') => el('button', { type: 'button', class: cls, onclick }, text);
+  const meta = text => el('small', {}, text);
+  const search = (label, oninput) => el('input', { type: 'search', placeholder: label, 'aria-label': label, oninput });
+  const directory = el('div', { class: 'membership-directory' });
+  const content = el('section', { class: 'membership-detail' });
+  const status = el('p', { role: 'status' });
+  const retry = button('Повторить загрузку', load);
+  const element = el('div', { class: 'access-workspace' }, status, retry);
+  let byCluster = false;
+  let selected;
+  let reviewing = false;
+
+  function switchMode(value) {
+    byCluster = value;
+    selected = null;
+    reviewing = false;
+    lookup.value = '';
+    renderDirectory();
+    lookup.focus();
   }
 
-  function renderUser(user) {
-    const sid = user.sid.toLowerCase();
-    if (!baseline.has(sid)) baseline.set(sid, new Map());
-    const original = baseline.get(sid);
-    const summary = el('td');
-    const button = el('button', { type: 'button', class: 'btn', 'aria-expanded': 'false', onclick: toggleEditor }, 'Изменить');
-    const row = el('tr', { class: 'developer-access-user-row' },
-      el('th', { scope: 'row' }, user.displayName, el('span', { class: 'developer-access-meta' }, user.account)),
-      summary, el('td', { class: 'developer-access-action' }, button));
+  const lookup = search('Имя или логин', renderDirectory);
+  const userMode = button([icon('users'), 'Пользователи'], () => switchMode(false));
+  const clusterMode = button([icon('server'), 'Кластеры'], () => switchMode(true));
+  const review = button('', () => {
+    reviewing = !reviewing;
+    renderDetail();
+  });
+  const list = el('div', { class: 'membership-list' });
+  const side = el('aside', {}, el('div', { class: 'membership-modes' }, userMode, clusterMode), lookup, list, review);
+  const back = button('К списку', () => {
+    element.classList.remove('show-detail');
+    (list.querySelector('[aria-pressed=true]') || lookup).focus();
+  }, 'btn membership-back');
+  const roleName = role => ({ Viewer: 'Просмотр', Operator: 'Оператор', Admin: 'Администратор' })[role] || role;
+  const personName = user => user.displayName || user.account;
+  const labelOf = (item, cluster) => cluster ? nameOf(item) : personName(item);
+  const infoOf = (item, cluster) => cluster ? detailOf(item) : item.account;
+  const includes = (item, query) => matches(query, item.displayName, item.account, item.name, item.alias,
+    item.address, item.serverKey, item.env, item.id);
 
-    function updateSummary() {
-      const changes = draft.get(sid);
-      const assigned = new Set(original.keys());
-      for (const [key, change] of changes || []) {
-        if (change.enabled) assigned.add(key);
-        else assigned.delete(key);
-      }
-      const granted = [...assigned].map(key => options.get(key)).sort(compareClusters);
-      const separate = baseGrants.get(sid);
-      summary.replaceChildren(el('div', { class: 'developer-access-grants' },
-        granted.slice(0, 3).map(cluster => el('span', { title: detailOf(cluster) }, nameOf(cluster))),
-        granted.length > 3 ? el('span', { class: 'developer-access-more' }, `Ещё ${granted.length - 3}`) : null),
-      el('span', { class: 'developer-access-meta' }, [granted.length ? `Кластеров: ${granted.length}` : 'Нет доступа к кластерам',
-        separate ? `Отдельных баз: ${separate}` : '', changes?.size ? 'Есть изменения' : ''].filter(Boolean).join(' · ')));
-      row.classList.toggle('access-edited', !!changes?.size);
+  function renderDirectory() {
+    userMode.setAttribute('aria-pressed', String(!byCluster));
+    clusterMode.setAttribute('aria-pressed', String(byCluster));
+    lookup.placeholder = byCluster ? 'Кластер или адрес' : 'Имя или логин';
+    lookup.setAttribute('aria-label', lookup.placeholder);
+    const query = queryOf(lookup);
+    const entries = (byCluster ? orderedClusters : [...people]).filter(([, item]) => includes(item, query));
+    if (!entries.some(([key]) => key === selected)) selected = entries[0]?.[0];
+    list.replaceChildren(...entries.map(([key, item]) => {
+      const row = button([el('strong', {}, labelOf(item, byCluster)), meta(infoOf(item, byCluster))], () => {
+        selected = key;
+        reviewing = false;
+        renderDetail();
+        element.classList.add('show-detail');
+        content.querySelector('input, h3')?.focus();
+      }, 'membership-row');
+      row.dataset.key = key;
+      return row;
+    }));
+    if (!entries.length) list.append(meta('Ничего не найдено'));
+    list.scrollTop = 0;
+    renderDetail();
+  }
+
+  function updateDirectory() {
+    const changes = pending();
+    const edited = new Set(changes.map(c => byCluster ? clusterKey(c.serverKey, c.clusterId) : c.userSid.toLowerCase()));
+    for (const row of list.querySelectorAll('button')) {
+      row.setAttribute('aria-pressed', String(!reviewing && row.dataset.key === selected));
+      row.classList.toggle('is-edited', edited.has(row.dataset.key));
     }
+    review.textContent = reviewing ? 'К назначениям' : 'Изменения (' + changes.length + ')';
+    review.disabled = !changes.length;
+    review.setAttribute('aria-pressed', String(reviewing));
+    if (reviewing) element.classList.add('show-detail');
+  }
 
-    function toggleEditor() {
-      const wasOpen = activeEditor?.button === button;
-      closeEditor();
-      if (wasOpen) return;
-      const clusterSearch = el('input', { type: 'search', placeholder: 'Имя кластера или адрес' });
-      const environmentFilter = el('select', {}, el('option', { value: '' }, 'Все среды'),
-        environments.map(env => el('option', { value: env }, env)));
-      const assignedOnly = el('input', { type: 'checkbox' });
-      const result = el('p', { class: 'developer-access-results', role: 'status' });
-      const choices = el('div', { class: 'developer-access-choices' });
-      function renderChoices() {
-        const changes = draft.get(sid);
-        const query = queryOf(clusterSearch);
-        const visible = [];
-        const others = [];
-        for (const [key, cluster] of orderedClusters) {
-          if (cluster.unavailable && !original.has(key)) continue;
-          if (environmentFilter.value && cluster.env !== environmentFilter.value) continue;
-          if (!matches(query, cluster.name, cluster.alias, cluster.address, cluster.serverKey, cluster.env)) continue;
-          const checked = changes?.get(key)?.enabled ?? original.has(key);
-          if (checked) visible.push([key, cluster, checked]);
-          else if (!assignedOnly.checked) others.push([key, cluster, checked]);
-        }
-        result.textContent = visible.length || others.length ? 'Показано кластеров: ' + (visible.length + others.length) : 'Кластеры не найдены.';
-        choices.scrollTop = 0;
-        choices.replaceChildren(...visible.concat(others).map(([key, cluster, checked]) => {
-          const prior = original.get(key);
-          const checkbox = el('input', { type: 'checkbox', checked });
-          const viewer = el('span', { class: 'developer-access-meta', hidden: !checked || prior?.role !== 'Viewer' }, 'Просмотр');
-          const label = el('label', { class: 'developer-access-choice', title: detailOf(cluster) }, checkbox,
-            el('span', {}, el('strong', {}, nameOf(cluster)), el('span', { class: 'developer-access-meta' }, detailOf(cluster)), viewer));
-          label.classList.toggle('access-edited', !!changes?.has(key));
-          checkbox.addEventListener('change', () => {
-            const enabled = checkbox.checked;
-            const userChanges = draft.get(sid) || new Map();
-            if (enabled === !!prior) userChanges.delete(key);
-            else userChanges.set(key, { userSid: user.sid, serverKey: cluster.serverKey,
-              clusterId: cluster.id, enabled, name: [user.displayName, nameOf(cluster), cluster.serverKey].join(' · ') });
-            if (userChanges.size) draft.set(sid, userChanges);
-            else draft.delete(sid);
-            label.classList.toggle('access-edited', userChanges.has(key));
-            if (!enabled && assignedOnly.checked) {
-              const next = label.nextElementSibling || label.previousElementSibling;
-              label.remove();
-              result.textContent = choices.childElementCount ? 'Показано кластеров: ' + choices.childElementCount : 'Кластеры не найдены.';
-              (next?.querySelector('input') || assignedOnly).focus();
-            }
-            viewer.hidden = !enabled || prior?.role !== 'Viewer';
-            updateSummary();
+  function changeGrant(sid, key, enabled) {
+    const items = draft.get(sid) || new Map();
+    const user = people.get(sid);
+    const cluster = options.get(key);
+    if (enabled === !!baseline.get(sid)?.has(key)) items.delete(key);
+    else items.set(key, { userSid: user.sid, serverKey: cluster.serverKey, clusterId: cluster.id,
+      enabled, name: [personName(user), nameOf(cluster), cluster.serverKey].join(' · ') });
+    if (items.size) draft.set(sid, items);
+    else draft.delete(sid);
+  }
+
+  function renderDetail() {
+    const changes = pending();
+    if (!changes.length) reviewing = false;
+    updateDirectory();
+    content.replaceChildren(back);
+    if (reviewing) {
+      const items = el('div', { class: 'membership-list' });
+      for (const c of changes) {
+        const sid = c.userSid.toLowerCase();
+        const key = clusterKey(c.serverKey, c.clusterId);
+        const user = people.get(sid), cluster = options.get(key);
+        items.append(el('div', { class: 'membership-change' },
+          el('div', {}, el('strong', {}, personName(user), ' · ', user.account),
+            meta([c.enabled ? 'Добавить' : 'Снять', roleName(baseline.get(sid)?.get(key)?.role || 'Operator'),
+              nameOf(cluster), detailOf(cluster)].join(' · '))),
+          button('Отменить', () => {
+            const offset = items.scrollTop;
+            changeGrant(sid, key, !c.enabled);
             onChange();
-          });
-          return label;
-        }));
+            renderDetail();
+            const next = content.querySelector('.membership-list');
+            if (next) next.scrollTop = offset;
+            content.querySelector('h3')?.focus();
+          })));
       }
-      clusterSearch.addEventListener('input', renderChoices);
-      environmentFilter.addEventListener('change', renderChoices);
-      assignedOnly.addEventListener('change', renderChoices);
-      editor.hidden = false;
-      editor.replaceChildren(
-        el('div', { class: 'access-editor-heading' },
-          el('strong', {}, user.displayName, el('span', { class: 'developer-access-meta' }, user.account)),
-          el('button', { type: 'button', class: 'btn', onclick: () => { closeEditor(); button.focus(); } }, 'К списку')),
-        el('div', { class: 'developer-access-filters' },
-          el('label', {}, 'Кластер', clusterSearch), el('label', {}, 'Среда', environmentFilter),
-          el('label', { class: 'developer-access-assigned' }, assignedOnly, 'Только назначенные')),
-        result, choices);
-      activeEditor = { button, refresh: renderChoices };
-      button.textContent = 'Свернуть';
-      button.setAttribute('aria-expanded', 'true');
-      button.setAttribute('aria-controls', 'developerClusterEditor');
-      renderChoices();
-      clusterSearch.focus();
+      content.append(el('h3', { tabindex: '-1' }, 'Изменения до сохранения (' + changes.length + ')'), items);
+      return;
     }
-
-    updateSummary();
-    return { row, update: updateSummary };
-  }
-
-  let visibleUsers = [];
-  const userRows = new Map();
-  function render() {
-    closeEditor();
-    const query = queryOf(userSearch);
-    visibleUsers = users.filter(user => matches(query, user.displayName, user.account)).map(user => {
-      if (!userRows.has(user)) userRows.set(user, renderUser(user));
-      return userRows.get(user);
+    if (!selected) {
+      content.append(meta(byCluster ? 'Выберите кластер' : 'Выберите пользователя'));
+      return;
+    }
+    const subject = (byCluster ? options : people).get(selected);
+    const extra = !byCluster && baseGrants.get(selected);
+    content.append(el('div', {}, el('h3', { tabindex: '-1' }, labelOf(subject, byCluster)),
+      meta(infoOf(subject, byCluster) + (extra ? ' · Отдельных баз: ' + extra : ''))),
+      meta('Новые назначения дают роль «Оператор». Права на отдельные базы и группы AD не меняются.'));
+    const filter = search(byCluster ? 'Найти пользователя' : 'Найти кластер', renderLists);
+    const env = el('select', { 'aria-label': 'Среда', onchange: renderLists },
+      el('option', { value: '' }, 'Все среды'), environments.map(value => el('option', { value }, value)));
+    const columns = el('div', { class: 'membership-columns' });
+    const feedback = el('span', { role: 'status', class: 'membership-feedback' });
+    content.append(el('div', { class: 'membership-filters' }, filter, !byCluster && environments.length ? env : null),
+      columns, feedback);
+    const pairs = (byCluster ? [...people] : orderedClusters).map(([id, item]) => {
+      const [sid, key] = byCluster ? [id, selected] : [selected, id];
+      return { item, sid, key, prior: baseline.get(sid)?.get(key) };
     });
-    viewport.hidden = !visibleUsers.length;
-    status.textContent = visibleUsers.length ? '' : users.length ? 'Пользователи не найдены.' : 'В группе нет пользователей.';
-    if (rows.childElementCount !== visibleUsers.length || visibleUsers.some((user, i) => rows.children[i] !== user.row)) {
-      rows.replaceChildren(...visibleUsers.map(user => user.row));
+
+    function renderLists() {
+      feedback.textContent = '';
+      const query = queryOf(filter);
+      const groups = [[], []];
+      for (const pair of pairs) {
+        if (!includes(pair.item, query) || (env.value && pair.item.env !== env.value)) continue;
+        const change = draft.get(pair.sid)?.get(pair.key);
+        const assigned = change?.enabled ?? !!pair.prior;
+        if (!assigned && !pair.prior && options.get(pair.key).unavailable) continue;
+        groups[Number(assigned)].push({ ...pair, change });
+      }
+      columns.replaceChildren(...groups.map((group, index) => {
+        const adding = !index;
+        const title = byCluster ? (adding ? 'Доступные пользователи' : 'Участники') :
+          (adding ? 'Доступные кластеры' : 'Членство в кластерах');
+        const marked = new Set();
+        const all = el('input', { type: 'checkbox', disabled: !group.length, 'aria-label': 'Выбрать все · ' + title });
+        const action = button('', () => {
+          for (const { sid, key } of marked) changeGrant(sid, key, adding);
+          onChange();
+          updateDirectory();
+          renderLists();
+          feedback.textContent = (adding ? 'Добавлено: ' : 'Снято: ') + marked.size + ' · Изменения не сохранены';
+          const targets = columns.querySelectorAll('section');
+          (targets[index].querySelector('input:enabled') || targets[1-index].querySelector('input:enabled') || filter).focus();
+        }, adding ? 'btn btn-accent' : 'btn');
+        function sync() {
+          all.indeterminate = marked.size > 0 && marked.size < group.length;
+          all.checked = !!marked.size && marked.size === group.length;
+          action.disabled = !marked.size;
+          action.textContent = (adding ? 'Добавить' : 'Удалить из списка') + (marked.size ? ' (' + marked.size + ')' : '');
+        }
+        const rows = el('div', { class: 'membership-list' });
+        for (const pair of group) {
+          const check = el('input', { type: 'checkbox', onchange: () => {
+            if (check.checked) marked.add(pair);
+            else marked.delete(pair);
+            sync();
+          } });
+          const note = [infoOf(pair.item, !byCluster), pair.prior ? roleName(pair.prior.role) : '',
+            pair.change ? (adding ? 'К удалению' : 'К добавлению') : ''].filter(Boolean).join(' · ');
+          rows.append(el('label', { class: 'membership-option' + (pair.change ? ' is-edited' : '') }, check,
+            el('span', {}, el('strong', {}, labelOf(pair.item, !byCluster)), meta(note))));
+        }
+        if (!group.length) rows.append(meta(query || env.value ? 'Нет совпадений' : adding ? 'Нет доступных записей' : 'Нет назначений'));
+        all.onchange = () => {
+          marked.clear();
+          rows.querySelectorAll('input').forEach((box, i) => {
+            box.checked = all.checked;
+            if (all.checked) marked.add(group[i]);
+          });
+          sync();
+        };
+        sync();
+        return el('section', {}, el('label', { class: 'membership-head' }, all, title, el('b', {}, group.length)), rows, action);
+      }));
     }
-    viewport.scrollTop = 0;
+    renderLists();
   }
 
   async function load() {
-    const hadRetryFocus = document.activeElement === retry;
     retry.hidden = true;
     status.textContent = 'Загрузка пользователей…';
     try {
-      users = await api('GET', '/api/access-rules/users');
-      render();
-      userSearch.disabled = false;
-      if (document.activeElement?.id === 'accessClose'
-        || (hadRetryFocus && document.activeElement === document.body)) userSearch.focus();
+      const users = await api('GET', '/api/access-rules/users');
+      users.sort((a, b) => compareNaturalRu(personName(a), personName(b)));
+      for (const user of users) people.set(user.sid.toLowerCase(), user);
+      if (!people.size) {
+        status.textContent = 'В группе нет пользователей.';
+        return;
+      }
+      element.replaceChildren(side, content);
+      switchMode(false);
     } catch (error) {
       status.textContent = error.message || 'Не удалось получить пользователей из AD.';
       retry.hidden = false;
-      if (hadRetryFocus && document.activeElement === document.body) retry.focus();
     }
   }
 
-  userSearch.addEventListener('input', render);
-  return {
-    element: el('div', { class: 'access-workspace' },
-      el('div', { class: 'developer-access-panel' },
-        el('div', { class: 'developer-access-filters' }, el('label', {}, 'Пользователь', userSearch)), status, retry, viewport),
-      editor),
-    load,
-    pending: () => [...draft.values()].flatMap(changes => [...changes.values()]),
-    commit: changes => {
-      for (const change of changes) {
-        const sid = change.userSid.toLowerCase();
-        const key = clusterKey(change.serverKey, change.clusterId);
-        if (change.enabled) baseline.get(sid).set(key, { role: 'Operator' });
-        else baseline.get(sid).delete(key);
-        draft.delete(sid);
-      }
-      userRows.forEach(user => user.update());
-      activeEditor?.refresh();
+  return { element, load, pending, commit(changes) {
+    for (const change of changes) {
+      const sid = change.userSid.toLowerCase();
+      const key = clusterKey(change.serverKey, change.clusterId);
+      if (!baseline.has(sid)) baseline.set(sid, new Map());
+      if (change.enabled) baseline.get(sid).set(key, { role: 'Operator' });
+      else baseline.get(sid).delete(key);
     }
-  };
+    draft.clear();
+    renderDetail();
+  } };
 }
+
 
 function showGlobalProblems() {
   setBreadcrumbs();
-  const status = el('p', { class: 'operations-status', role: 'status' });
+  const status = el('p', { class: 'operations-status scan-stats', role: 'status' });
   const progress = el('progress', { class: 'problems-progress', 'aria-label': 'Проверка кластеров', hidden: true });
   const retry = el('button', { type: 'button', class: 'btn', hidden: true, onclick: () => {
     if (!state.treeLoadedAt || state.tree.some(node => node.error)) {
@@ -8191,12 +8291,15 @@ function showGlobalProblems() {
       progress.max = clusters.length || 1;
       progress.value = checked + partial;
       retry.hidden = scanning || !(partial || offline);
-      status.textContent = [
-        'Проверено кластеров: ' + checked + ' из ' + clusters.length,
-        'Проблем: ' + rows.length,
-        partial ? 'Неполные данные: ' + partial + ' (' + incomplete.slice(0, 3).join(', ') + (partial > 3 ? '…' : '') + ')' : '',
-        offline ? 'Серверов RAS вне связи: ' + offline : '',
-      ].filter(Boolean).join(' · ');
+      const critical = rows.filter(r => r.severity === 'critical').length;
+      const metric = (name, value, tone = '') => el('span', { class: 'scan-metric ' + tone }, name, el('strong', {}, String(value)));
+      status.replaceChildren(
+        metric('Проверено', checked + ' / ' + clusters.length),
+        metric('Критические', critical, critical ? 'scan-critical' : ''),
+        metric('Предупреждения', rows.length - critical, rows.length > critical ? 'scan-warn' : ''),
+        metric('Неполные данные', partial, partial ? 'scan-warn' : ''),
+        metric('RAS вне сети', offline, offline ? 'scan-critical' : ''));
+      status.title = incomplete.join(', ');
       monitor.visibility(rows.length > 0);
       if (rows.length) return;
       emptyTitle.textContent = scanning ? 'Проверяем сеансы'
@@ -8417,11 +8520,7 @@ async function continueInitAfterAuth() {
     applyMetrics();
   });
   applyMetrics();
-  $('#btnAudit').addEventListener('click', () => {
-    $('#accountDisclosure').open = false;
-    $('#accountTrigger').focus();
-    openAudit();
-  });
+
   $('#btnAccessRules')?.addEventListener('click', openAccessRulesModal);
 
   const toggleOfflineBtn = $('#btnToggleOffline');
