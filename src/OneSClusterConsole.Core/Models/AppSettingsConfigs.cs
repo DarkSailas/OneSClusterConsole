@@ -43,6 +43,7 @@ public sealed class ClientsConfig
 /// <summary>Конфигурация хранилищ конфигураций 1С (1C_RepoHttp).</summary>
 public sealed class RepositoriesConfig
 {
+    public string LiveFile { get; set; } = "";
     public bool Enabled { get; set; } = true;
 
     /// <summary>Хост сервера хранилищ (например test-s-1c-rep.example.int).</summary>

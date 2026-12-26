@@ -39,7 +39,7 @@ public sealed class LicenseMonitor : ILicenseMonitor, IDisposable
         {
             Timeout = TimeSpan.FromSeconds(Math.Max(1, _config.RequestTimeoutSeconds)),
         };
-        _current = new LicenseReport { IntervalMinutes = _config.IntervalMinutes, Enabled = _config.Enabled && _config.Servers.Count > 0 };
+        _current = new LicenseReport { IntervalMinutes = _config.IntervalMinutes, Enabled = _config.Enabled && (_config.Servers.Count > 0 || _config.LegacyHaspServers.Length > 0) };
     }
 
     public LicenseReport Current
@@ -68,14 +68,21 @@ public sealed class LicenseMonitor : ILicenseMonitor, IDisposable
     private async Task<LicenseReport> RunAsync()
     {
         var hosts = _config.Servers.Where(s => !string.IsNullOrWhiteSpace(s.Host)).ToList();
+        var direct = ReadHaspAsync();
         var results = new LicenseHostStatus[hosts.Count];
         await Parallel.ForEachAsync(Enumerable.Range(0, hosts.Count),
             new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, _config.MaxParallelHosts) },
             async (i, ct) => results[i] = await CheckHostAsync(hosts[i], ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         var merged = results.ToList();
-        string note = "";
-        if (!string.IsNullOrWhiteSpace(_config.MonitorReportUrl))
+        var modules = await direct;
+        string note = modules.Count == 0 ? "" : MergeHasp(merged, System.Text.Json.JsonSerializer.SerializeToElement(
+            new { checkedAt = DateTimeOffset.UtcNow, licenses = modules.Values.Select(m => new {
+                source = "LegacyHasp", host = m.Host, keyId = m.Key, product = m.Total > 0 ? $"NetHASP · {m.Total} мест" : "NetHASP",
+                total = m.Total > 0 ? m.Total : (int?)null, inUse = m.Used }) }));
+        string[] Missing() => _config.LegacyHaspServers.Where(name => !merged.Any(h =>
+            h.Host.Equals(name, StringComparison.OrdinalIgnoreCase) && h.Licenses.Any(l => l.Source == LicenseSource.LegacyHasp))).ToArray();
+        if (!string.IsNullOrWhiteSpace(_config.MonitorReportUrl) && (modules.Count == 0 || Missing().Length > 0))
         {
             try
             {
@@ -90,11 +97,17 @@ public sealed class LicenseMonitor : ILicenseMonitor, IDisposable
                 note = "NetHASP · нет связи с OneSLicenseMonitor";
             }
         }
+        if (_config.LegacyHaspServers.Length > 0)
+        {
+            var missing = Missing();
+            int found = merged.Sum(h => h.Licenses.Count(l => l.Source == LicenseSource.LegacyHasp));
+            note = $"NetHASP · ключей: {found}" + (missing.Length == 0 ? "" : " · нет данных: " + string.Join(", ", missing));
+        }
         var report = new LicenseReport
         {
             CheckedAt = DateTimeOffset.Now,
             IntervalMinutes = _config.IntervalMinutes,
-            Enabled = _config.Enabled && hosts.Count > 0,
+            Enabled = _config.Enabled && (hosts.Count > 0 || _config.LegacyHaspServers.Length > 0),
             Hosts = merged,
             MonitorNote = note,
         };
@@ -105,6 +118,53 @@ public sealed class LicenseMonitor : ILicenseMonitor, IDisposable
         _logger.LogInformation("Серверы ключей опрошены: {Hosts}, с ошибками {Errors}, с предупреждениями {Warnings}",
             results.Length, results.Count(r => r.Health == LicenseHealth.Error), results.Count(r => r.Health == LicenseHealth.Warn));
         return report;
+    }
+
+    private sealed record ModuleInfo(string Host, string Manager, string Module, int Total, int Used)
+    {
+        public string Key => $"{Host}_{Manager}_{Module}";
+    }
+
+    private async Task<Dictionary<string, ModuleInfo>> ReadHaspAsync()
+    {
+        var modules = new Dictionary<string, ModuleInfo>(StringComparer.OrdinalIgnoreCase);
+        if (!OperatingSystem.IsWindows() || _config.LegacyHaspServers.Length == 0) return modules;
+        DirectoryInfo? temp = null;
+        try
+        {
+            var dll = Path.GetFullPath(_config.LegacyHaspDllPath, AppContext.BaseDirectory);
+            if (!File.Exists(dll)) throw new FileNotFoundException("Не найден hsmon.dll", dll);
+            temp = Directory.CreateTempSubdirectory("NetHasp-");
+            var start = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    @"SysWOW64\WindowsPowerShell\v1.0\powershell.exe"),
+                WorkingDirectory = temp.FullName, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8,
+                ArgumentList = { "-NoProfile", "-NonInteractive", "-File", Path.Combine(AppContext.BaseDirectory,
+                    "Collect-LegacyHasp.ps1"), "-DllPath", dll, "-Hosts", string.Join(",", _config.LegacyHaspServers) }
+            };
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var errors = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { process.Kill(true); await process.WaitForExitAsync(); }
+            foreach (var line in (await output).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var module = System.Text.Json.JsonSerializer.Deserialize<ModuleInfo>(line);
+                // GET SLOTS уточняет ёмкость после первого ответа GET MODULES.
+                if (module != null) modules[module.Key] = module;
+            }
+            if (process.ExitCode != 0) _logger.LogWarning("NetHASP: {Error}", await errors);
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "Ошибка прямого опроса NetHASP"); }
+        finally
+        {
+            try { temp?.Delete(true); }
+            catch (IOException ex) { _logger.LogWarning(ex, "Очистка каталога NetHASP"); }
+        }
+        return modules;
     }
 
     public static string MergeHasp(List<LicenseHostStatus> hosts, System.Text.Json.JsonElement report)
@@ -136,7 +196,10 @@ public sealed class LicenseMonitor : ILicenseMonitor, IDisposable
                 });
                 count++;
             }
-            var updated = host with { Licenses = licenses };
+            var endpoints = host.Endpoints.Where(e => e.Source != LicenseSource.LegacyHasp).ToList();
+            endpoints.Add(new LicenseEndpointStatus { Source = LicenseSource.LegacyHasp, Address = group.Key,
+                Ok = true, Licenses = licenses.Count(l => l.Source == LicenseSource.LegacyHasp) });
+            var updated = host with { Licenses = licenses, Endpoints = endpoints };
             if (index < 0) hosts.Add(updated);
             else hosts[index] = updated;
         }

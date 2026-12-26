@@ -14,7 +14,7 @@
 
     <!-- Отключение лишних языковых сателлитных папок (cs, de, es, fr, ja, ru, zh и т.д.) -->
     <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
-    <Version>1.12.0</Version>
+    <Version>1.12.1</Version>
     <FileVersion>$(Version)</FileVersion>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <Product>OneSClusterConsole</Product>

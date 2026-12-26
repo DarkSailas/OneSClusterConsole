@@ -41,4 +41,7 @@
     <!-- Дата сборки для бейджа версии в подвале интерфейса -->
     <AssemblyMetadata Include="BuildDate" Value="$([System.DateTime]::Now.ToString('yyyy-MM-dd'))" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="Collect-LegacyHasp.ps1;Export-Repositories.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

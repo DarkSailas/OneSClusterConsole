@@ -6,6 +6,8 @@ namespace OneSClusterConsole.Core.Models;
 /// </summary>
 public sealed class LicensesConfig
 {
+    public string[] LegacyHaspServers { get; set; } = [];
+    public string LegacyHaspDllPath { get; set; } = "hsmon.dll";
     public string MonitorReportUrl { get; set; } = "";
     public bool Enabled { get; set; } = true;
 

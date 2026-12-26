@@ -32,6 +32,31 @@ public sealed class RepositoryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ServerInventory_RefreshReplacesRowsAndRejectsStaleOrForeignData()
+    {
+        var file = Path.Combine(_tempDir, "repo-live.json");
+        var config = Options.Create(new ConsoleConfig
+        {
+            Repositories = new RepositoriesConfig { LiveFile = file, ServerHost = "repo.example.org" }
+        });
+        var service = new RepositoryService(config, new DataPaths(_tempDir), NullLogger<RepositoryService>.Instance);
+        void Export(string name, int minutes = 0, string host = "repo.example.org") =>
+            File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                Host = host, CheckedAt = DateTimeOffset.UtcNow.AddMinutes(minutes),
+                Items = new[] { new { Repository = name, Port = 1542, Host = host, ShortAddress = $"https://{host}/{name}" } }
+            }));
+        Export("one");
+        (await service.RefreshAsync()).Items.Single().Repository.Should().Be("one");
+        Export("two");
+        (await service.RefreshAsync()).Items.Single().PreferredAddress.Should().Be("https://repo.example.org/two");
+        Export("stale", -11);
+        (await service.RefreshAsync()).Warning.Should().BeTrue();
+        Export("foreign", 0, "another.example.org");
+        (await service.RefreshAsync()).SourceKind.Should().NotBe("live");
+    }
+
+    [Fact]
     public void Current_WhenDisabled_ReturnsDisabledReport()
     {
         var config = Options.Create(new ConsoleConfig

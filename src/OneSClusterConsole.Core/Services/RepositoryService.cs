@@ -60,6 +60,8 @@ public sealed class RepositoryService : IRepositoryService
         }
     }
 
+    private sealed record Inventory(string Host, DateTimeOffset CheckedAt, List<RepositoryItem> Items);
+
     private RepositoryReport LoadReport(bool includeNetwork)
     {
         if (!_config.Enabled)
@@ -76,6 +78,22 @@ public sealed class RepositoryService : IRepositoryService
             };
         }
 
+        if (includeNetwork && !string.IsNullOrWhiteSpace(_config.LiveFile))
+        {
+            try
+            {
+                var inventory = System.Text.Json.JsonSerializer.Deserialize<Inventory>(File.ReadAllText(_config.LiveFile));
+                if (inventory?.Items == null || !string.Equals(inventory.Host, _config.ServerHost, StringComparison.OrdinalIgnoreCase)
+                    || inventory.CheckedAt < DateTimeOffset.UtcNow.AddMinutes(-10)
+                    || inventory.CheckedAt > DateTimeOffset.UtcNow.AddMinutes(1)
+                    || inventory.Items.Any(i => string.IsNullOrWhiteSpace(i.Repository) || i.Port <= 0))
+                    throw new InvalidDataException("Проверьте сервер, время и содержимое выгрузки");
+                return BuildReport(inventory.Items, _config.LiveFile, inventory.CheckedAt, "live")
+                    with { ServerStatus = "С сервера · crserver и IIS" };
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Недоступен актуальный список хранилищ"); }
+        }
+
         var (items, source, sourceUpdatedAt, sourceKind) = ReadExport(includeNetwork);
         if (includeNetwork && _services != null && !string.IsNullOrWhiteSpace(_config.ServerHost))
         {
@@ -83,34 +101,48 @@ public sealed class RepositoryService : IRepositoryService
             {
                 var host = _config.ServerHost;
                 var servers = _services.GetServicesAsync(host).GetAwaiter().GetResult()
-                    .Where(s => s.Kind == OneSServiceKind.Crserver).ToList();
+                    .Where(s => s.Kind == OneSServiceKind.Crserver && s.State == "Running").ToList();
                 if (servers.Count == 0) throw new InvalidOperationException("Службы crserver не обнаружены");
                 var live = new List<RepositoryItem>();
+                var failed = new List<string>();
                 foreach (var server in servers)
                 {
-                    var root = new DirectoryInfo(WindowsServiceManager.Share(host, server.Directory));
-                    foreach (var dir in root.EnumerateDirectories())
+                    try
                     {
-                        if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-                        var db = dir.EnumerateFiles("1cv8ddb.1CD").FirstOrDefault();
-                        if (db == null) continue;
-                        int port = server.Port ?? 1542;
-                        var old = items.FirstOrDefault(x => x.Port == port &&
-                            x.Repository.Equals(dir.Name, StringComparison.OrdinalIgnoreCase));
-                        live.Add((old ?? new RepositoryItem()) with
+                        var root = new DirectoryInfo(WindowsServiceManager.Share(host, server.Directory));
+                        foreach (var dir in root.EnumerateDirectories())
                         {
-                            Repository = dir.Name, Platform = server.PlatformVersion, Host = host, Port = port,
-                            Directory = Path.Combine(server.Directory, dir.Name),
-                            OldAddress = $"tcp://{host}:{port}/{dir.Name}",
-                            LastModified = db.LastWriteTimeUtc.ToString("O")
-                        });
+                            if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                            var db = dir.EnumerateFiles("1cv8ddb.1CD").FirstOrDefault();
+                            if (db == null) continue;
+                            int port = server.Port ?? 1542;
+                            var old = items.FirstOrDefault(x => x.Port == port &&
+                                x.Repository.Equals(dir.Name, StringComparison.OrdinalIgnoreCase));
+                            live.Add((old ?? new RepositoryItem()) with
+                            {
+                                Repository = dir.Name, Platform = server.PlatformVersion, Host = host, Port = port,
+                                Directory = Path.Combine(server.Directory, dir.Name),
+                                OldAddress = $"tcp://{host}:{port}/{dir.Name}",
+                                LastModified = db.LastWriteTimeUtc.ToString("O")
+                            });
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failed.Add((server.Port ?? 1542).ToString());
+                        _logger.LogWarning(ex, "Не удалось прочитать каталог crserver {Port}", server.Port);
                     }
                 }
-                return BuildReport(live, host, DateTimeOffset.Now, "live");
+                if (failed.Count == servers.Count) throw new IOException("Все каталоги недоступны");
+                var report = BuildReport(live, host, DateTimeOffset.Now, "live");
+                return failed.Count == 0 ? report : report with { Warning = true,
+                    ServerStatus = "Неполный список · недоступны порты " + string.Join(", ", failed) };
             }
             catch (Exception ex) { _logger.LogWarning(ex, "Не удалось прочитать каталоги crserver"); }
         }
-        return BuildReport(items, source, sourceUpdatedAt, sourceKind);
+        var fallback = BuildReport(items, source, sourceUpdatedAt, sourceKind);
+        return includeNetwork ? fallback with { Warning = true,
+            ServerStatus = "Сервер недоступен · " + fallback.ServerStatus + " · данные могут устареть" } : fallback;
     }
 
     private RepositoryReport BuildReport(List<RepositoryItem> items, string source, DateTimeOffset? sourceUpdatedAt, string sourceKind)

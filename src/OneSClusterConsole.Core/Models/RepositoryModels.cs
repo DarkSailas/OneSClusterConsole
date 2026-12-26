@@ -36,6 +36,7 @@ public sealed record RepositoryInstanceSummary
 /// <summary>Сводный отчёт по всем опубликованным хранилищам конфигураций.</summary>
 public sealed record RepositoryReport
 {
+    public bool Warning { get; init; }
     public bool Enabled { get; init; } = true;
     public DateTimeOffset LoadedAt { get; init; } = DateTimeOffset.Now;
     public IReadOnlyList<RepositoryItem> Items { get; init; } = [];

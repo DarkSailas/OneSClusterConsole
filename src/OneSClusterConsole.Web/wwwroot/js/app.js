@@ -4279,7 +4279,7 @@ function renderRepositories() {
   view.sourceDate.dateTime = report?.sourceUpdatedAt || '';
   view.sourceDate.hidden = !report?.sourceUpdatedAt;
   view.note.title = error || report?.sourcePath || '';
-  view.note.classList.toggle('error', Boolean(error));
+  view.note.classList.toggle('error', Boolean(error || report?.warning));
   view.note.classList.toggle('snapshot', report?.sourceKind === 'snapshot');
 }
 
@@ -6195,6 +6195,7 @@ async function loadInfobaseCard(card, ctx, reload) {
         actions: [
           el('button', { class: 'btn btn-accent operator-only', onclick: () => accessDialog(ctx, info, reload) }, 'Блокировки…'),
           el('button', { class: 'btn admin-only', onclick: () => infobaseForm(ctx, info, reload) }, 'Свойства…'),
+          ...(canOn(ctx, 'Admin') ? [el('button', { class: 'btn btn-danger', onclick: () => dropInfobase(ctx, info) }, 'Удалить базу…')] : []),
           el('a', { class: 'btn', href: `${url}/v8i`, download: '' }, 'Ярлык .v8i'),
           moreActionsButton([
             {
@@ -7231,36 +7232,54 @@ async function openAudit() {
 
 async function restartDialog(key) {
   const url = '/api/servers/' + encodeURIComponent(key) + '/agents';
-  try {
-    const agents = await api('GET', url);
-    if (!agents.length) return toast('Работающих служб агента 1С нет', 'error');
-    const service = el('select', {}, ...agents.map(a => el('option', { value: a.name }, a.name + ' · порт ' + a.port)));
-    const clear = el('input', { type: 'checkbox' });
-    const user = el('input', { autocomplete: 'username', placeholder: state.me.name });
-    const pass = el('input', { type: 'password', autocomplete: 'current-password' });
-    const error = el('div', { class: 'modal-error', role: 'alert' });
-    openModal({
-      title: 'Перезапуск службы · ' + key,
-      body: [
-        el('p', {}, 'Сеансы всех кластеров выбранного агента будут прерваны.'),
-        el('div', { class: 'form-grid' },
-          ...formField('Агент 1С', service),
-          ...formField('Учётная запись', user),
-          ...formField('Пароль', pass)),
-        el('label', {}, clear, ' Очистить кэш сеансов (snccntx) с сохранением резервной копии'), error],
-      buttons: [{ text: 'Отмена' }, { text: 'Перезапустить', cls: 'btn-danger', onClick: async () => {
-        if (!user.value.trim() || !pass.value) { error.textContent = 'Введите учётную запись и пароль'; return false; }
-        try {
-          error.textContent = 'Перезапуск службы…';
-          await api('POST', url, { username: user.value.trim(), password: pass.value, name: service.value, clearCache: clear.checked });
-          toast('Служба запущена', 'ok');
-          loadTree();
-          return true;
-        } catch (e) { error.textContent = e.message; return false; }
-        finally { pass.value = ''; }
-      }}],
-    });
-  } catch (e) { toast(e.message, 'error'); }
+  const service = el('select', {});
+  const mode = el('select', {},
+    el('option', { value: 'normal' }, 'Без очистки серверного кэша'),
+    el('option', { value: 'clear' }, 'С очисткой серверного кэша (snccntx) и резервной копией'));
+  const status = el('div', { role: 'status' });
+  const retry = el('button', { class: 'btn', type: 'button', onclick: discover }, 'Повторить поиск служб');
+  async function discover() {
+    retry.hidden = true;
+    service.disabled = true;
+    status.textContent = 'Поиск работающих служб 1С…';
+    try {
+      const agents = await api('GET', url);
+      if (!agents.length) throw new Error('Работающих служб агента 1С нет');
+      service.replaceChildren(...agents.map(a => el('option', { value: a.name }, a.name + ' · порт ' + a.port)));
+      service.disabled = false;
+      status.textContent = '';
+    } catch (e) {
+      status.textContent = 'Не удалось получить службы. ' + e.message;
+      retry.hidden = false;
+    }
+  }
+  const user = el('input', { autocomplete: 'username', placeholder: state.me.name });
+  const pass = el('input', { type: 'password', autocomplete: 'current-password' });
+  const error = el('div', { class: 'error', role: 'alert' });
+  openModal({
+    title: 'Перезапуск службы · ' + key,
+    body: [
+      el('p', {}, 'Сеансы всех кластеров выбранного агента будут прерваны.'),
+      el('div', { class: 'form-grid' },
+        ...formField('Агент 1С', service),
+        ...formField('Режим', mode),
+        ...formField('Учётная запись', user),
+        ...formField('Пароль', pass)),
+      status, retry, error],
+    buttons: [{ text: 'Отмена' }, { text: 'Перезапустить', cls: 'btn-danger', onClick: async () => {
+      if (!service.value) { error.textContent = 'Выберите работающую службу'; return false; }
+      if (!user.value.trim() || !pass.value) { error.textContent = 'Введите учётную запись и пароль'; return false; }
+      try {
+        error.textContent = 'Перезапуск службы…';
+        await api('POST', url, { username: user.value.trim(), password: pass.value, name: service.value, clearCache: mode.value === 'clear' });
+        toast('Служба запущена', 'ok');
+        loadTree();
+        return true;
+      } catch (e) { error.textContent = e.message; return false; }
+      finally { pass.value = ''; }
+    }}],
+  });
+  discover();
 }
 
 // ---------- Быстрый переход (Ctrl+K) ----------
