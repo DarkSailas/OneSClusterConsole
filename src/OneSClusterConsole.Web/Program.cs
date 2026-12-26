@@ -237,7 +237,7 @@ app.MapFallbackToFile("index.html").AllowAnonymous();
 
 try
 {
-    string url = builder.Configuration["Kestrel:Endpoints:Http:Url"] ?? "http://*:5080";
+    string url = builder.Configuration["Kestrel:Endpoints:Http:Url"] ?? "http://*:5090";
     Log.Information("Starting 1С: Cluster Console on {Url}", url);
     if (builder.Configuration.GetSection("Kestrel:Endpoints:Https").Exists() is false)
     {

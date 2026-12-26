@@ -114,5 +114,5 @@ Write-Host "Service $ServiceName registered successfully." -ForegroundColor Gree
 if ($Start) {
     Write-Host "Starting service $ServiceName..." -ForegroundColor Cyan
     Start-Service -Name $ServiceName
-    Write-Host "Service $ServiceName started. Web UI available at http://localhost:5080" -ForegroundColor Green
+    Write-Host "Service $ServiceName started. Web UI available at http://localhost:5090" -ForegroundColor Green
 }
